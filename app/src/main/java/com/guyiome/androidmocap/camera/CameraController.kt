@@ -76,6 +76,28 @@ class CameraController(
             val swapDimensions = rotationDegrees == 90 || rotationDegrees == 270
             return if (swapDimensions) height to width else width to height
         }
+
+        /**
+         * Âge au-delà duquel une frame encore "en vol" (envoyée à MediaPipe, résultat jamais reçu)
+         * est considérée comme abandonnée et son bitmap récupérable -- voir [expiredFrameTimestamps]
+         * et le commentaire de `inFlightBitmaps`. Deux ordres de grandeur au-dessus de la pire latence
+         * bout-en-bout observée (quelques centaines de ms sous charge, voir `InferenceLoadMonitor`) :
+         * une frame qui n'est pas revenue après ça ne reviendra plus, MediaPipe l'a jetée.
+         */
+        internal const val IN_FLIGHT_MAX_AGE_MS = 2_000L
+
+        /**
+         * Parmi des timestamps de frames en vol (clés de `inFlightBitmaps`, qui sont aussi leur
+         * instant de soumission en `uptimeMillis`), ceux qui ont dépassé [maxAgeMs] à l'instant
+         * [nowMs] -- strictement plus vieux, une frame pile à la limite n'est pas encore périmée.
+         * Extrait en fonction pure (aucune dépendance Android, même principe que
+         * [rotatedDimensions]) pour être testable en JVM, voir `CameraControllerTest`.
+         */
+        internal fun expiredFrameTimestamps(
+            inFlightFrameTimesMs: Collection<Long>,
+            nowMs: Long,
+            maxAgeMs: Long = IN_FLIGHT_MAX_AGE_MS,
+        ): List<Long> = inFlightFrameTimesMs.filter { nowMs - it > maxAgeMs }
     }
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -115,9 +137,29 @@ class CameraController(
     // libérait), gelant tout le tracking (plus de données envoyées à VBridger/VMC) après un très
     // court instant. Le timestamp, lui, est garanti par l'API LIVE_STREAM d'être renvoyé identique
     // via FaceLandmarkerResult.timestampMs(). ---
+    //
+    // ⚠️ Récupération des frames abandonnées (revue de code du 16 novembre 2026, point 4.1) : en
+    // mode LIVE_STREAM, MediaPipe jette silencieusement les frames qu'il ne peut pas traiter à
+    // temps -- aucun callback, aucune erreur, le timestamp ne revient jamais. Avant ce correctif,
+    // chaque frame jetée était un slot perdu pour toujours : après MAX_TRACKED_BITMAPS abandons,
+    // acquirePooledBitmap() renvoyait null à chaque appel et le tracking était gelé jusqu'au
+    // redémarrage de l'app, sans log, l'aperçu caméra continuant de tourner normalement (et entre
+    // le deuxième et le troisième abandon, le pipeline dégradait déjà en série sur un seul slot).
+    // ArCoreHeadPoseTracker se protégeait déjà de ce cas (purge du plus ancien quand son cache est
+    // plein) ; ce fichier non. Le correctif tient à ce que la clé de inFlightBitmaps EST l'instant
+    // de soumission (uptimeMillis, voir processFrame) : une entrée plus vieille que
+    // IN_FLIGHT_MAX_AGE_MS est récupérée dans freeBitmaps par reclaimExpiredFrames(), appelée sous
+    // poolLock à chaque acquisition. Un résultat qui arriverait quand même très tard pour un tel
+    // timestamp tombe sur un releaseFrame()/peekPooledBitmap() à null -- inoffensif.
     private val poolLock = Any()
     private val freeBitmaps = ArrayDeque<Bitmap>()
     private val inFlightBitmaps = HashMap<Long, Bitmap>()
+    // Protégés par poolLock (écrits uniquement dans reclaimExpiredFrames). Le premier abandon est
+    // journalisé en WARN pour rester diagnosticable dans le fichier exportable ; les suivants
+    // seulement en DEBUG (no-op hors build debug) -- une panne de charge se répète, elle n'a pas à
+    // noyer le fichier, même leçon que IFacialMocapSender.startListening().
+    private var reclaimedFrameCount: Int = 0
+    private var reclaimWarned: Boolean = false
 
     // Bitmap tampon pour la copie brute (avant rotation) -- purement transitoire, entièrement
     // écrit puis lu de façon synchrone dans processFrame() sur l'unique thread caméra : aucun
@@ -280,7 +322,37 @@ class CameraController(
      */
     fun peekPooledBitmap(frameTimeMs: Long): Bitmap? = synchronized(poolLock) { inFlightBitmaps[frameTimeMs] }
 
+    /**
+     * À appeler sous [poolLock]. Rend à [freeBitmaps] les bitmaps des frames dont MediaPipe n'a
+     * jamais renvoyé le résultat (voir le commentaire de `inFlightBitmaps`) -- sans quoi le pool
+     * s'épuisait définitivement sous charge. Le seuil [IN_FLIGHT_MAX_AGE_MS] rend quasi impossible
+     * de récupérer une frame que MediaPipe serait encore en train de lire (simplement en retard,
+     * pas jetée) ; si ça arrivait malgré tout, MediaPipe lirait une image partiellement réécrite le
+     * temps d'une frame -- une détection bruitée, jamais un plantage (il ne fait que lire l'image).
+     */
+    private fun reclaimExpiredFrames() {
+        if (inFlightBitmaps.isEmpty()) return
+        val expired = expiredFrameTimestamps(inFlightBitmaps.keys, SystemClock.uptimeMillis())
+        if (expired.isEmpty()) return
+        for (frameTimeMs in expired) {
+            inFlightBitmaps.remove(frameTimeMs)?.let { freeBitmaps.addLast(it) }
+        }
+        reclaimedFrameCount += expired.size
+        if (!reclaimWarned) {
+            reclaimWarned = true
+            AppLog.w(
+                TAG,
+                "MediaPipe a abandonné ${expired.size} frame(s) sans résultat (charge), slot(s) du pool " +
+                    "récupéré(s) après ${IN_FLIGHT_MAX_AGE_MS} ms -- avertissement émis une seule fois, " +
+                    "les récupérations suivantes ne sont tracées qu'en debug",
+            )
+        } else {
+            AppLog.d(TAG, "Frames abandonnées récupérées : +${expired.size} (total $reclaimedFrameCount)")
+        }
+    }
+
     private fun acquirePooledBitmap(width: Int, height: Int): Bitmap? = synchronized(poolLock) {
+        reclaimExpiredFrames()
         val match = freeBitmaps.firstOrNull { it.width == width && it.height == height }
         if (match != null) {
             freeBitmaps.remove(match)

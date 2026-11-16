@@ -29,8 +29,14 @@ class FaceLandmarkerHelper(
     private val forceGpuUnavailable: Boolean = false,
     private val onResult: (FaceTrackingResult) -> Unit,
     /**
-     * Appelé une fois qu'un frame donné a été entièrement traité (résultat reçu ou non), avec le
-     * timestamp exact qui avait été passé à [detectAsync] pour ce frame -- signal utilisé par
+     * Appelé une fois qu'un frame donné a produit un résultat, avec le timestamp exact qui avait
+     * été passé à [detectAsync] pour ce frame. **Uniquement sur résultat reçu** : en mode
+     * LIVE_STREAM, MediaPipe jette sans callback ni erreur les frames qu'il ne peut pas traiter à
+     * temps, et celles-ci ne passent jamais ici (une version précédente de ce kdoc promettait
+     * "résultat reçu ou non", ce que l'implémentation n'a jamais tenu -- revue de code du
+     * 16 novembre 2026). C'est donc à la source caméra de récupérer elle-même les frames restées
+     * sans réponse, voir `CameraController.reclaimExpiredFrames()` et la purge équivalente dans
+     * `ArCoreHeadPoseTracker.emitCameraImage()`. Signal utilisé par
      * [com.guyiome.androidmocap.camera.CameraController] pour savoir quand un bitmap de son pool
      * de réutilisation redevient libre, voir CameraController.releaseFrame(). Volontairement basé
      * sur le timestamp (garanti renvoyé à l'identique par l'API LIVE_STREAM) plutôt que sur l'objet
