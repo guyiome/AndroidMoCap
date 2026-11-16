@@ -97,6 +97,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.InetAddress
 
@@ -427,6 +430,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // de callback MediaPipe (handleTrackingResult -> sampleMouthTongueEmbedding) -- même situation
     // que latestArCoreHeadRotationMatrix ci-dessous, même traitement.
     @Volatile private var tongueEmbeddingHelper: TongueEmbeddingHelper? = null
+    // Sérialise création/fermeture de tongueEmbeddingHelper depuis que son setup() tourne sur
+    // Dispatchers.IO (revue de code du 16 novembre 2026, point 4.3) : deux appelants
+    // (initializeTracking() et le collecteur du toggle) pouvaient jusqu'ici s'exécuter l'un après
+    // l'autre sur le thread principal sans se marcher dessus ; avec un chargement hors thread
+    // principal, ils pourraient se chevaucher, voir tous deux un champ encore null et charger deux
+    // fois le modèle natif -- dont un exemplaire fuirait. Le chemin de fermeture (toggle off) prend
+    // le même verrou pour ne pas fermer sous les pieds d'un setup() en cours.
+    private val tongueEmbeddingSetupMutex = Mutex()
     // Mémorisé lors d'initializeTracking() -- nécessaire pour construire tongueEmbeddingHelper à
     // la demande si le toggle est activé après le lancement (tierConfig lui-même n'est qu'une
     // variable locale d'initializeTracking(), jamais stocké ailleurs jusqu'ici).
@@ -649,8 +660,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (enabled) {
                     ensureTongueEmbeddingHelper()
                 } else {
-                    tongueEmbeddingHelper?.close()
-                    tongueEmbeddingHelper = null
+                    // Sous le même verrou que la création, voir tongueEmbeddingSetupMutex.
+                    tongueEmbeddingSetupMutex.withLock {
+                        tongueEmbeddingHelper?.close()
+                        tongueEmbeddingHelper = null
+                    }
                     // Une calibration en cours perd son helper d'embedding juste au-dessus --
                     // annule proprement plutôt que de laisser la machine à état tourner à vide
                     // (embedding toujours null jusqu'à DONE, résultat jeté silencieusement sans
@@ -757,7 +771,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         AppLog.i(TAG, "Démarrage de l'app, version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
 
         val context = getApplication<Application>()
-        val capabilities = DeviceCapabilityDetector.detect(context)
+        // Hors thread principal (revue de code du 16 novembre 2026, point 4.3) : cette fonction
+        // est appelée depuis un LaunchedEffect, donc sur Main, et y enchaînait jusqu'ici des appels
+        // bloquants -- détection des capacités (ArCoreApk.checkAvailability() peut impliquer un
+        // aller-retour IPC vers Play Services), énumération des interfaces réseau, et surtout le
+        // chargement du modèle MediaPipe + compilation du délégué GPU (helper.setup() plus bas), la
+        // seule étape réellement longue. Conséquences : la barre de LoadingScreen ne pouvait pas
+        // s'animer pendant la seule étape qu'elle est censée couvrir, et un setup() de plus de cinq
+        // secondes sur un appareil lent (COMPATIBLE, délégué CPU) était un ANR -- même famille que
+        // celui déjà rencontré sur embed() le 13 août 2026. Chaque hop IO est délimité au strict
+        // nécessaire : rebindTrackingPipeline() reste sur Main (addObserver() l'exige, et la
+        // construction CameraX/ARCore y est déjà validée sur device).
+        val capabilities = withContext(Dispatchers.IO) { DeviceCapabilityDetector.detect(context) }
         val tierOverride = appSettingsStore.tierOverride.first()
         // Mocks de debug (voir MainUiState.debugForceArCoreUnavailable/debugForceGpuUnavailable,
         // AppSettingsStore, AdvancedSettingsScreen) -- lus une seule fois ici, même contrainte que
@@ -790,11 +815,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ensureTongueEmbeddingHelper()
         }
 
+        val localIpAddress = withContext(Dispatchers.IO) { getLocalIpAddress() }
         _uiState.update {
             it.copy(
                 tier = tierConfig.tier,
                 capabilities = capabilities,
-                localIpAddress = getLocalIpAddress() ?: context.getString(R.string.local_ip_unavailable),
+                localIpAddress = localIpAddress ?: context.getString(R.string.local_ip_unavailable),
             )
         }
 
@@ -815,12 +841,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             },
             onError = ::handleError,
         )
-        helper.setup()
+        // Chargement du modèle + délégué GPU hors thread principal (voir le commentaire en tête de
+        // cette fonction). MediaPipe accepte d'être construit depuis n'importe quel thread ; seul
+        // detectAsync() a une affinité, déjà respectée (thread caméra dédié). Les callbacks que
+        // setup() peut déclencher (onError -> handleError, AppLog) sont thread-safe.
+        withContext(Dispatchers.IO) { helper.setup() }
         faceLandmarkerHelper = helper
 
         _uiState.update { it.copy(activeDelegateIsGpu = helper.activeDelegateIsGpu) }
 
-        rebindTrackingPipeline(lifecycleOwner)
+        // Si l'Activity a été recréée PENDANT le chargement ci-dessus (changement de langue ou de
+        // configuration sur l'écran de chargement, désormais plausible vu la durée rendue visible
+        // par le hop IO), initializeTracking() a déjà été rappelée avec le nouvel owner et a
+        // rattaché le pipeline via le garde en tête de fonction -- trackingLifecycleOwner n'est
+        // alors plus null. Rattacher à nouveau avec l'owner d'origine, détruit, délierait la caméra
+        // de la bonne Activity (cameraController?.stop() sur la bonne instance, puis bind sur un
+        // lifecycle DESTROYED). Dans ce cas, rien à faire : le rebind concurrent a déjà tout fait.
+        if (trackingLifecycleOwner == null) {
+            rebindTrackingPipeline(lifecycleOwner)
+        } else {
+            AppLog.i(TAG, "Activity recréée pendant le chargement du modèle, pipeline déjà rattaché au nouvel owner")
+        }
 
         // Dernière étape : tout ce qui précède est fait (palier choisi, modèle MediaPipe chargé,
         // source caméra construite) -- MainScreen peut remplacer l'écran de chargement par l'aperçu
@@ -1695,9 +1736,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * d'`initializeTracking()`, cas limite non géré finement pour l'instant : le prochain
      * changement du toggle réessaiera).
      */
-    private fun ensureTongueEmbeddingHelper() {
-        if (tongueEmbeddingHelper != null) return
-        val tierConfig = currentTierConfig ?: return
+    private suspend fun ensureTongueEmbeddingHelper() = tongueEmbeddingSetupMutex.withLock {
+        if (tongueEmbeddingHelper != null) return@withLock
+        val tierConfig = currentTierConfig ?: return@withLock
         val helper = TongueEmbeddingHelper(
             context = getApplication(),
             tierConfig = tierConfig,
@@ -1711,9 +1752,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // à null rend au contraire une nouvelle tentative possible, ce qui a du sens pour un échec
         // circonstanciel (mémoire, délégué GPU) même si l'échec le plus courant, un asset de modèle
         // absent, se reproduira à l'identique.
-        if (!helper.setup()) {
+        //
+        // setup() sur Dispatchers.IO (revue de code du 16 novembre 2026, point 4.3) : second modèle
+        // natif chargé par l'app, mêmes raisons que FaceLandmarkerHelper.setup() dans
+        // initializeTracking() -- le verrou pris en tête de fonction garantit qu'un seul chargement
+        // est en cours à la fois, voir tongueEmbeddingSetupMutex.
+        val ready = withContext(Dispatchers.IO) { helper.setup() }
+        if (!ready) {
             helper.close()
-            return
+            return@withLock
         }
         tongueEmbeddingHelper = helper
         // Log toujours actif (pas gaté par TONGUE_DIAGNOSTIC_LOGGING) : confirmer que le helper
