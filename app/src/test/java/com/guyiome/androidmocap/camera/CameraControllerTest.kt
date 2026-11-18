@@ -8,7 +8,7 @@ import org.junit.Test
  * Couvre [CameraController.rotatedDimensions] et [CameraController.expiredFrameTimestamps]
  * (extraits en fonctions pures, sans dépendance android.graphics) -- le reste de la logique de
  * rotation (Matrix/Canvas/Bitmap) et le pool lui-même ont besoin d'Android et ne sont pas couverts
- * par des tests JVM purs, voir AndroidMoCap_tests_unitaires.md.
+ * par des tests JVM purs, voir docs/AndroidMoCap_unit_tests_FR.md.
  */
 class CameraControllerTest {
 

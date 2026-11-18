@@ -80,9 +80,11 @@ class CameraController(
         /**
          * Âge au-delà duquel une frame encore "en vol" (envoyée à MediaPipe, résultat jamais reçu)
          * est considérée comme abandonnée et son bitmap récupérable -- voir [expiredFrameTimestamps]
-         * et le commentaire de `inFlightBitmaps`. Deux ordres de grandeur au-dessus de la pire latence
-         * bout-en-bout observée (quelques centaines de ms sous charge, voir `InferenceLoadMonitor`) :
-         * une frame qui n'est pas revenue après ça ne reviendra plus, MediaPipe l'a jetée.
+         * et le commentaire de `inFlightBitmaps`. Dix à trente fois le seuil où `InferenceLoadMonitor`
+         * juge déjà la latence bout-en-bout anormale (4 × le budget d'une frame, soit ~67 à 200 ms
+         * selon le palier, 60 à 20 fps) -- un ordre de grandeur de marge, pas deux comme l'affirmait
+         * la première version de ce commentaire : une frame qui n'est pas revenue après ça ne
+         * reviendra plus, MediaPipe l'a jetée.
          */
         internal const val IN_FLIGHT_MAX_AGE_MS = 2_000L
 
@@ -149,15 +151,17 @@ class CameraController(
     // plein) ; ce fichier non. Le correctif tient à ce que la clé de inFlightBitmaps EST l'instant
     // de soumission (uptimeMillis, voir processFrame) : une entrée plus vieille que
     // IN_FLIGHT_MAX_AGE_MS est récupérée dans freeBitmaps par reclaimExpiredFrames(), appelée sous
-    // poolLock à chaque acquisition. Un résultat qui arriverait quand même très tard pour un tel
+    // poolLock à chaque acquisition (et journalisée après, hors verrou). Un résultat qui arriverait quand même très tard pour un tel
     // timestamp tombe sur un releaseFrame()/peekPooledBitmap() à null -- inoffensif.
     private val poolLock = Any()
     private val freeBitmaps = ArrayDeque<Bitmap>()
     private val inFlightBitmaps = HashMap<Long, Bitmap>()
-    // Protégés par poolLock (écrits uniquement dans reclaimExpiredFrames). Le premier abandon est
-    // journalisé en WARN pour rester diagnosticable dans le fichier exportable ; les suivants
-    // seulement en DEBUG (no-op hors build debug) -- une panne de charge se répète, elle n'a pas à
-    // noyer le fichier, même leçon que IFacialMocapSender.startListening().
+    // Écrits uniquement dans logReclaimedFrames(), HORS poolLock : confinés au thread caméra
+    // (acquirePooledBitmap() n'est appelée que depuis processFrame(), sur cameraExecutor à thread
+    // unique), donc sans verrou. Le premier abandon est journalisé en WARN pour rester
+    // diagnosticable dans le fichier exportable ; les suivants seulement en DEBUG (no-op hors build
+    // debug) -- une panne de charge se répète, elle n'a pas à noyer le fichier, même leçon que
+    // IFacialMocapSender.startListening().
     private var reclaimedFrameCount: Int = 0
     private var reclaimWarned: Boolean = false
 
@@ -329,40 +333,59 @@ class CameraController(
      * de récupérer une frame que MediaPipe serait encore en train de lire (simplement en retard,
      * pas jetée) ; si ça arrivait malgré tout, MediaPipe lirait une image partiellement réécrite le
      * temps d'une frame -- une détection bruitée, jamais un plantage (il ne fait que lire l'image).
+     *
+     * Renvoie le nombre de frames récupérées et ne journalise rien elle-même : le journal est écrit
+     * par [logReclaimedFrames], après relâchement du verrou (voir son kdoc).
      */
-    private fun reclaimExpiredFrames() {
-        if (inFlightBitmaps.isEmpty()) return
+    private fun reclaimExpiredFrames(): Int {
+        if (inFlightBitmaps.isEmpty()) return 0
         val expired = expiredFrameTimestamps(inFlightBitmaps.keys, SystemClock.uptimeMillis())
-        if (expired.isEmpty()) return
         for (frameTimeMs in expired) {
             inFlightBitmaps.remove(frameTimeMs)?.let { freeBitmaps.addLast(it) }
         }
-        reclaimedFrameCount += expired.size
+        return expired.size
+    }
+
+    /**
+     * Journalise une récupération de [reclaimExpiredFrames] -- à appeler **hors** [poolLock],
+     * depuis le thread caméra uniquement (voir `reclaimedFrameCount`). Hors verrou parce que
+     * `AppLog.w()` persiste dans le fichier exportable en le relisant puis en le réécrivant en
+     * entier (jusqu'à ~1,5 Mo) : sous poolLock, ce serait autant de temps pendant lequel
+     * `releaseFrame()`, sur le thread de callback MediaPipe, resterait bloqué (relecture du
+     * 18 novembre 2026 du correctif 4.1).
+     */
+    private fun logReclaimedFrames(count: Int) {
+        reclaimedFrameCount += count
         if (!reclaimWarned) {
             reclaimWarned = true
             AppLog.w(
                 TAG,
-                "MediaPipe a abandonné ${expired.size} frame(s) sans résultat (charge), slot(s) du pool " +
+                "MediaPipe a abandonné $count frame(s) sans résultat (charge), slot(s) du pool " +
                     "récupéré(s) après ${IN_FLIGHT_MAX_AGE_MS} ms -- avertissement émis une seule fois, " +
                     "les récupérations suivantes ne sont tracées qu'en debug",
             )
         } else {
-            AppLog.d(TAG, "Frames abandonnées récupérées : +${expired.size} (total $reclaimedFrameCount)")
+            AppLog.d(TAG, "Frames abandonnées récupérées : +$count (total $reclaimedFrameCount)")
         }
     }
 
-    private fun acquirePooledBitmap(width: Int, height: Int): Bitmap? = synchronized(poolLock) {
-        reclaimExpiredFrames()
-        val match = freeBitmaps.firstOrNull { it.width == width && it.height == height }
-        if (match != null) {
-            freeBitmaps.remove(match)
-            return@synchronized match
+    private fun acquirePooledBitmap(width: Int, height: Int): Bitmap? {
+        var reclaimed = 0
+        val bitmap = synchronized(poolLock) {
+            reclaimed = reclaimExpiredFrames()
+            val match = freeBitmaps.firstOrNull { it.width == width && it.height == height }
+            if (match != null) {
+                freeBitmaps.remove(match)
+                return@synchronized match
+            }
+            // Bitmaps libres d'une taille différente (résolution caméra changée en cours de route,
+            // cas rare) : on les abandonne plutôt que de les garder indéfiniment en mémoire.
+            freeBitmaps.clear()
+            if (inFlightBitmaps.size >= MAX_TRACKED_BITMAPS) return@synchronized null
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         }
-        // Bitmaps libres d'une taille différente (résolution caméra changée en cours de route,
-        // cas rare) : on les abandonne plutôt que de les garder indéfiniment en mémoire.
-        freeBitmaps.clear()
-        if (inFlightBitmaps.size >= MAX_TRACKED_BITMAPS) return@synchronized null
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (reclaimed > 0) logReclaimedFrames(reclaimed)
+        return bitmap
     }
 
     fun stop() {
