@@ -88,6 +88,7 @@ import com.guyiome.androidmocap.tracking.TierConfig
 import com.guyiome.androidmocap.tracking.next
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -432,7 +433,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile private var tongueEmbeddingHelper: TongueEmbeddingHelper? = null
     // Sérialise création/fermeture de tongueEmbeddingHelper depuis que son setup() tourne sur
     // Dispatchers.IO (revue de code du 16 novembre 2026, point 4.3) : deux appelants
-    // (initializeTracking() et le collecteur du toggle) pouvaient jusqu'ici s'exécuter l'un après
+    // (loadTrackingPipeline() et le collecteur du toggle) pouvaient jusqu'ici s'exécuter l'un après
     // l'autre sur le thread principal sans se marcher dessus ; avec un chargement hors thread
     // principal, ils pourraient se chevaucher, voir tous deux un champ encore null et charger deux
     // fois le modèle natif -- dont un exemplaire fuirait. Le chemin de fermeture (toggle off) prend
@@ -524,14 +525,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ArCoreHeadPoseTracker.MAX_PENDING_CONVERSIONS (contre-pression explicite plutôt que
     // d'espérer que ça ne pose jamais problème). Voir son utilisation plus bas.
     private var tongueEmbeddingLastCallTimestampMs: Long? = null
-    // Garde contre un double appel à initializeTracking() (ex. permission caméra révoquée puis
-    // ré-accordée sans destruction de l'Activity) -- sans cette garde, un second appel recréait un
-    // FaceLandmarkerHelper et un CameraController complets par-dessus les précédents, sans jamais
-    // fermer/arrêter ceux-là (fuite du FaceLandmarker natif et du thread caméra dédié).
-    private var trackingInitialized = false
+    // Le chargement unique du pipeline (loadTrackingPipeline()), lancé dans viewModelScope au
+    // premier appel d'initializeTracking() et seulement attendu par les suivants. Remplace le
+    // booléen trackingInitialized d'origine, avec le même rôle de garde contre un double appel
+    // (sans elle, un second appel recréait un FaceLandmarkerHelper et un CameraController complets
+    // par-dessus les précédents, sans jamais fermer/arrêter ceux-là -- fuite du FaceLandmarker
+    // natif et du thread caméra dédié), et un de plus : survivre à l'annulation de l'appelant,
+    // voir le kdoc d'initializeTracking(). Lu et écrit uniquement sur le thread principal.
+    private var trackingInitJob: Job? = null
     // Le lifecycleOwner effectivement utilisé pour lier la source caméra actuelle -- comparé par
-    // identité (pas juste trackingInitialized) à chaque appel d'initializeTracking(), voir son
-    // usage plus bas et le kdoc de rebindTrackingPipeline().
+    // identité à chaque appel d'initializeTracking(), voir son usage plus bas et le kdoc de
+    // rebindTrackingPipeline().
     private var trackingLifecycleOwner: LifecycleOwner? = null
 
     init {
@@ -734,32 +738,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * À appeler une fois la permission caméra accordée. Idempotent (voir [trackingInitialized]) :
-     * un second appel ne fait rien plutôt que de recréer caméra/MediaPipe par-dessus les instances
-     * existantes. `suspend` uniquement pour lire [AppSettingsStore.tierOverride] une seule fois
-     * via `first()` avant de choisir le palier (même patron que la lecture ponctuelle de
-     * `persistBlendshapeSelectionEnabled` dans [init]) -- appelée depuis un `LaunchedEffect` côté
-     * `MainScreen`, déjà une coroutine.
+     * À appeler une fois la permission caméra accordée, depuis le `LaunchedEffect` de `MainScreen`.
+     * Idempotent : le chargement lui-même ([loadTrackingPipeline] : palier, modèles MediaPipe) n'a
+     * lieu qu'une fois par ViewModel, les appels suivants attendent le même [trackingInitJob]
+     * plutôt que de recréer caméra/MediaPipe par-dessus les instances existantes. Ce qui dépend de
+     * l'Activity (source caméra, observer de cycle de vie) est ensuite rattaché par l'appelant à
+     * son propre [lifecycleOwner].
+     *
+     * **Pourquoi le chargement tourne dans `viewModelScope` et pas dans la coroutine de
+     * l'appelant** (relecture du 18 novembre 2026, sur le point 4.3 de la revue du 16) : depuis
+     * que les étapes lourdes passent par `Dispatchers.IO`, le thread principal reste libre pendant
+     * le chargement, et une Activity peut donc être recréée en plein milieu (thème sombre, taille
+     * de police, langue, multi-fenêtre -- le manifeste ne déclare aucun `configChanges`, seule la
+     * rotation est neutralisée par le verrou portrait). La composition de l'ancienne Activity
+     * disparaît alors et son `LaunchedEffect` est **annulé** : chargé dans cette coroutine, le
+     * `FaceLandmarkerHelper` aurait fini son `setup()` (bloquant) puis été jeté par `withContext`
+     * (annulation prompte), jamais affecté ni fermé, `isInitializing` serait resté vrai pour
+     * toujours, et l'appel de la nouvelle Activity, voyant l'initialisation « déjà faite », aurait
+     * lié la caméra à un pipeline sans MediaPipe : écran de chargement figé jusqu'à l'arrêt forcé
+     * de l'app. Ici, l'annulation de l'appelant n'annule que son attente (`join()`) : le
+     * chargement continue, et la nouvelle Activity, qui attend le même job, se rattache elle-même
+     * une fois qu'il est terminé. L'ancienne, annulée, ne rattache rien -- aucun risque de lier la
+     * caméra à un lifecycle DESTROYED.
      */
     suspend fun initializeTracking(lifecycleOwner: LifecycleOwner) {
-        if (trackingInitialized) {
-            // Un lifecycleOwner différent de celui déjà lié signifie que l'Activity a été recréée
-            // (changement de langue via setApplicationLocales(), mais aussi tout autre changement
-            // de configuration non déclaré dans android:configChanges -- taille de police,
-            // thème sombre/clair, redimensionnement multi-fenêtre...) alors que ce ViewModel, lui,
-            // a survécu (comportement normal d'AndroidX). Sans ce rebind, la source caméra restait
-            // liée à l'ancien lifecycle, désormais DESTROYED : CameraX se délie tout seul dessus, et
-            // côté ARCore la session restait indéfiniment en pause faute d'un nouvel appel à
-            // start() (l'observer ON_START/ON_STOP n'existait que sur l'ancien lifecycleOwner).
-            // Confirmé sur device (palier OPTIMAL) : aperçu et overlay figés pour de bon après un
-            // changement de langue, seul un redémarrage complet de l'app s'en remettait.
-            if (lifecycleOwner !== trackingLifecycleOwner) {
-                rebindTrackingPipeline(lifecycleOwner)
-            }
-            return
+        val job = trackingInitJob
+            ?: viewModelScope.launch { loadTrackingPipeline() }.also { trackingInitJob = it }
+        job.join()
+        // Chargement annulé (onCleared() pendant le chargement) : plus rien à rattacher.
+        if (job.isCancelled) return
+        // Un lifecycleOwner différent de celui déjà lié signifie soit le tout premier rattachement
+        // (trackingLifecycleOwner encore null), soit une Activity recréée (changement de langue
+        // via setApplicationLocales(), mais aussi tout autre changement de configuration non
+        // déclaré dans android:configChanges -- taille de police, thème sombre/clair,
+        // redimensionnement multi-fenêtre...) alors que ce ViewModel, lui, a survécu (comportement
+        // normal d'AndroidX). Sans ce rebind, la source caméra restait liée à l'ancien lifecycle,
+        // désormais DESTROYED : CameraX se délie tout seul dessus, et côté ARCore la session restait
+        // indéfiniment en pause faute d'un nouvel appel à start() (l'observer ON_START/ON_STOP
+        // n'existait que sur l'ancien lifecycleOwner). Confirmé sur device (palier OPTIMAL) : aperçu
+        // et overlay figés pour de bon après un changement de langue, seul un redémarrage complet
+        // de l'app s'en remettait.
+        if (lifecycleOwner !== trackingLifecycleOwner) {
+            rebindTrackingPipeline(lifecycleOwner)
         }
-        trackingInitialized = true
 
+        // Dernière étape : tout ce qui précède est fait (palier choisi, modèle MediaPipe chargé,
+        // source caméra construite) -- MainScreen peut remplacer l'écran de chargement par l'aperçu
+        // caméra/HUD. startCamera(), appelé juste après par MainScreen dans le même LaunchedEffect,
+        // n'est pas suspend et retourne avant la toute première frame -- simplification acceptée
+        // (écran de chargement volontairement simple) plutôt que d'attendre un signal plus tardif
+        // comme la première frame réellement traitée. Sans effet après le premier appel (déjà faux).
+        // Après le rebind, pas avant : côté OPTIMAL, l'AndroidView de MainScreen n'apparaît qu'une
+        // fois ce flag à faux, et son factory (attachTo(), setRenderer()) a besoin que
+        // arCoreHeadPoseTracker existe déjà -- voir le kdoc de rebindTrackingPipeline().
+        _uiState.update { it.copy(isInitializing = false) }
+    }
+
+    /**
+     * Le chargement proprement dit, une seule fois par ViewModel (voir [initializeTracking], qui le
+     * lance dans `viewModelScope` et en attend la fin) : palier, modèles MediaPipe, état exposé.
+     * Ne touche à rien qui dépende d'une Activity -- c'est [rebindTrackingPipeline], appelé ensuite
+     * par chaque appelant d'[initializeTracking] avec son propre lifecycleOwner.
+     */
+    private suspend fun loadTrackingPipeline() {
         // Synchronisé ici de façon anticipée/bloquante (pas seulement via le collecteur réactif de
         // logLevel dans init{}, qui pourrait ne pas encore avoir livré sa première valeur à ce
         // stade) -- pour que tous les logs de démarrage qui suivent (palier retenu ci-dessous,
@@ -772,8 +813,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val context = getApplication<Application>()
         // Hors thread principal (revue de code du 16 novembre 2026, point 4.3) : cette fonction
-        // est appelée depuis un LaunchedEffect, donc sur Main, et y enchaînait jusqu'ici des appels
-        // bloquants -- détection des capacités (ArCoreApk.checkAvailability() peut impliquer un
+        // tourne sur Main (viewModelScope, et avant lui le LaunchedEffect de MainScreen), et y
+        // enchaînait jusqu'ici des appels bloquants -- détection des capacités (ArCoreApk.checkAvailability() peut impliquer un
         // aller-retour IPC vers Play Services), énumération des interfaces réseau, et surtout le
         // chargement du modèle MediaPipe + compilation du délégué GPU (helper.setup() plus bas), la
         // seule étape réellement longue. Conséquences : la barre de LoadingScreen ne pouvait pas
@@ -845,40 +886,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // cette fonction). MediaPipe accepte d'être construit depuis n'importe quel thread ; seul
         // detectAsync() a une affinité, déjà respectée (thread caméra dédié). Les callbacks que
         // setup() peut déclencher (onError -> handleError, AppLog) sont thread-safe.
-        withContext(Dispatchers.IO) { helper.setup() }
+        //
+        // Annulation (onCleared() pendant le chargement, seul cas depuis que ce chargement tourne
+        // dans viewModelScope) : setup() est bloquant et va au bout quoi qu'il arrive, puis
+        // withContext jette son résultat -- le FaceLandmarker natif, jamais affecté au champ,
+        // échapperait alors au close() d'onCleared(). Fermé ici avant de propager.
+        try {
+            withContext(Dispatchers.IO) { helper.setup() }
+        } catch (e: CancellationException) {
+            helper.close()
+            throw e
+        }
         faceLandmarkerHelper = helper
 
         _uiState.update { it.copy(activeDelegateIsGpu = helper.activeDelegateIsGpu) }
-
-        // Si l'Activity a été recréée PENDANT le chargement ci-dessus (changement de langue ou de
-        // configuration sur l'écran de chargement, désormais plausible vu la durée rendue visible
-        // par le hop IO), initializeTracking() a déjà été rappelée avec le nouvel owner et a
-        // rattaché le pipeline via le garde en tête de fonction -- trackingLifecycleOwner n'est
-        // alors plus null. Rattacher à nouveau avec l'owner d'origine, détruit, délierait la caméra
-        // de la bonne Activity (cameraController?.stop() sur la bonne instance, puis bind sur un
-        // lifecycle DESTROYED). Dans ce cas, rien à faire : le rebind concurrent a déjà tout fait.
-        if (trackingLifecycleOwner == null) {
-            rebindTrackingPipeline(lifecycleOwner)
-        } else {
-            AppLog.i(TAG, "Activity recréée pendant le chargement du modèle, pipeline déjà rattaché au nouvel owner")
-        }
-
-        // Dernière étape : tout ce qui précède est fait (palier choisi, modèle MediaPipe chargé,
-        // source caméra construite) -- MainScreen peut remplacer l'écran de chargement par l'aperçu
-        // caméra/HUD. startCamera(), appelé juste après par MainScreen dans le même LaunchedEffect,
-        // n'est pas suspend et retourne avant la toute première frame -- simplification acceptée
-        // (écran de chargement volontairement simple) plutôt que d'attendre un signal plus tardif
-        // comme la première frame réellement traitée.
-        _uiState.update { it.copy(isInitializing = false) }
     }
 
     /**
      * (Re)lie tout ce qui est spécifiquement porté par [lifecycleOwner] : la source caméra CameraX
      * (`CameraController`, qui se lie à un lifecycle une fois pour toutes via `bindToLifecycle` et
      * ne peut donc pas être réutilisée pour un autre owner, voir son kdoc `stop()`), et l'observer
-     * ON_START/ON_STOP (gyroscope, sondage thermique, reprise/pause d'ARCore). Appelée une première
-     * fois depuis [initializeTracking] à l'initialisation, puis à nouveau chaque fois qu'un
-     * *nouveau* lifecycleOwner apparaît plus tard (voir le garde dans [initializeTracking]).
+     * ON_START/ON_STOP (gyroscope, sondage thermique, reprise/pause d'ARCore). Appelée par
+     * [initializeTracking] une fois le chargement terminé, la première fois puis à nouveau chaque
+     * fois qu'un *nouveau* lifecycleOwner apparaît plus tard (comparaison par identité avec
+     * [trackingLifecycleOwner]).
      *
      * **`arCoreHeadPoseTracker`, volontairement, n'est jamais recréé ici.** Contrairement à
      * `CameraController`, il est construit avec `getApplication()` (jamais l'Activity) et ne tient
@@ -1756,8 +1787,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // setup() sur Dispatchers.IO (revue de code du 16 novembre 2026, point 4.3) : second modèle
         // natif chargé par l'app, mêmes raisons que FaceLandmarkerHelper.setup() dans
         // initializeTracking() -- le verrou pris en tête de fonction garantit qu'un seul chargement
-        // est en cours à la fois, voir tongueEmbeddingSetupMutex.
-        val ready = withContext(Dispatchers.IO) { helper.setup() }
+        // est en cours à la fois, voir tongueEmbeddingSetupMutex. Même traitement de l'annulation
+        // que FaceLandmarkerHelper dans loadTrackingPipeline() : les deux appelants tournent dans
+        // viewModelScope, seul onCleared() peut annuler, et le modèle chargé doit alors être fermé
+        // ici puisqu'il n'atteindra jamais le champ que ferme onCleared().
+        val ready = try {
+            withContext(Dispatchers.IO) { helper.setup() }
+        } catch (e: CancellationException) {
+            helper.close()
+            throw e
+        }
         if (!ready) {
             helper.close()
             return@withLock
