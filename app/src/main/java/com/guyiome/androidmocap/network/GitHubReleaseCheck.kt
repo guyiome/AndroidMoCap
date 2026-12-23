@@ -57,3 +57,7 @@ internal fun isNewerVersion(current: String, latest: String): Boolean {
     }
     return false
 }
+
+/** Page de [release] si elle est plus récente que [currentVersion], sinon `null` : à jour, ou rien de connu. */
+internal fun updateUrl(currentVersion: String, release: GitHubRelease?): String? =
+    release?.htmlUrl?.takeIf { isNewerVersion(currentVersion, release.tagName) }

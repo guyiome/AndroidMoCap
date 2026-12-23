@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.guyiome.androidmocap.logging.LogLevel
+import com.guyiome.androidmocap.network.GitHubRelease
 import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
@@ -51,6 +52,8 @@ class AppSettingsStore(private val context: Context) {
         val TONGUE_CALIBRATION_RECORDING_DURATION_MS = longPreferencesKey("tongue_calibration_recording_duration_ms")
         val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin_v2")
         val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
+        val LATEST_RELEASE_TAG = stringPreferencesKey("latest_release_tag")
+        val LATEST_RELEASE_URL = stringPreferencesKey("latest_release_url")
     }
 
     val lowBatteryThresholdPercent: Flow<Int> = context.appSettingsDataStore.data.map { prefs ->
@@ -308,7 +311,21 @@ class AppSettingsStore(private val context: Context) {
         prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] ?: 0L
     }
 
-    suspend fun setLastUpdateCheckTimestampMs(timestampMs: Long) {
-        context.appSettingsDataStore.edit { prefs -> prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] = timestampMs }
+    /**
+     * Dernière version vue sur GitHub, `null` si aucune. Gardée d'un lancement à l'autre : la vérification
+     * n'a lieu qu'une fois par jour, et l'icône de mise à jour disparaissait entre-temps.
+     */
+    internal val latestRelease: Flow<GitHubRelease?> = context.appSettingsDataStore.data.map { prefs ->
+        val tag = prefs[Keys.LATEST_RELEASE_TAG]
+        val url = prefs[Keys.LATEST_RELEASE_URL]
+        if (tag != null && url != null) GitHubRelease(tag, url) else null
+    }
+
+    internal suspend fun saveUpdateCheck(release: GitHubRelease, timestampMs: Long) {
+        context.appSettingsDataStore.edit { prefs ->
+            prefs[Keys.LATEST_RELEASE_TAG] = release.tagName
+            prefs[Keys.LATEST_RELEASE_URL] = release.htmlUrl
+            prefs[Keys.LAST_UPDATE_CHECK_TIMESTAMP_MS] = timestampMs
+        }
     }
 }

@@ -28,7 +28,7 @@ import com.guyiome.androidmocap.network.VTubeStudioConnectionState
 import com.guyiome.androidmocap.network.VTubeStudioSender
 import com.guyiome.androidmocap.network.VmcOscSender
 import com.guyiome.androidmocap.network.getLocalIpAddress
-import com.guyiome.androidmocap.network.isNewerVersion
+import com.guyiome.androidmocap.network.updateUrl
 import com.guyiome.androidmocap.sensors.DeviceOrientationTracker
 import com.guyiome.androidmocap.settings.AppLanguage
 import com.guyiome.androidmocap.settings.AppSettingsStore
@@ -702,14 +702,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * `null`, sans jamais gêner le reste du lancement de l'app.
      */
     private suspend fun checkForUpdate() {
+        // Celle déjà connue d'abord : pas besoin d'attendre le réseau, ni la prochaine vérification.
+        val known = appSettingsStore.latestRelease.first()
+        _uiState.update { it.copy(updateAvailableUrl = updateUrl(BuildConfig.VERSION_NAME, known)) }
+
         val lastCheckMs = appSettingsStore.lastUpdateCheckTimestampMs.first()
         if (System.currentTimeMillis() - lastCheckMs < UPDATE_CHECK_MIN_INTERVAL_MS) return
         val release = UpdateChecker().fetchLatestRelease() ?: return
-        appSettingsStore.setLastUpdateCheckTimestampMs(System.currentTimeMillis())
-        if (isNewerVersion(BuildConfig.VERSION_NAME, release.tagName)) {
+        appSettingsStore.saveUpdateCheck(release, System.currentTimeMillis())
+        val url = updateUrl(BuildConfig.VERSION_NAME, release)
+        if (url != null) {
             AppLog.i(TAG, "Mise à jour disponible : ${release.tagName} (version actuelle ${BuildConfig.VERSION_NAME})")
-            _uiState.update { it.copy(updateAvailableUrl = release.htmlUrl) }
         }
+        _uiState.update { it.copy(updateAvailableUrl = url) }
     }
 
     /**
