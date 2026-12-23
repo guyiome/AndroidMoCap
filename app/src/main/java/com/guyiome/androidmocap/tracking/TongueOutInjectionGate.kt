@@ -23,14 +23,39 @@ package com.guyiome.androidmocap.tracking
  */
 internal const val DEFAULT_TONGUE_OUT_INJECTION_CONSECUTIVE_FRAMES = 2
 
-internal data class TongueOutInjectionState(val consecutiveOutFrames: Int = 0)
+/** [msSinceLastOut] : temps écoulé depuis le dernier `TONGUE_OUT`, voir [aged]. */
+internal data class TongueOutInjectionState(val consecutiveOutFrames: Int = 0, val msSinceLastOut: Long = 0L)
 
-/** Incrémente sur `TONGUE_OUT`, remet à zéro sur tout le reste (`TONGUE_IN`, `UNDECIDED`, `null`
- *  -- pas de distinction entre eux, aucun n'est un indice positif). */
-internal fun TongueOutInjectionState.next(classification: TongueEmbeddingClassification?): TongueOutInjectionState =
-    TongueOutInjectionState(
-        consecutiveOutFrames = if (classification == TongueEmbeddingClassification.TONGUE_OUT) consecutiveOutFrames + 1 else 0,
-    )
+/**
+ * Durée maximale d'une langue confirmée sans nouveau `TONGUE_OUT`. Ni un score hésitant ni une image
+ * inexploitable (menton hors champ) ne l'éteignent, donc rien d'autre ne borne ce maintien tant que la
+ * bouche reste ouverte. Rejoué le 23 décembre 2026 sur six calibrations réelles : langue rentrée bouche
+ * ouverte, le maintien dépassait la seconde 4 fois sur 70, jusqu'à 2,6 s. À une seconde, la langue reste
+ * vue presque autant (59 % du temps au lieu de 60).
+ */
+internal const val TONGUE_OUT_MAX_HOLD_MS = 1000L
+
+/** À appeler à chaque image, avant [next] : oublie une langue que rien n'a confirmée depuis [TONGUE_OUT_MAX_HOLD_MS]. */
+internal fun TongueOutInjectionState.aged(elapsedMs: Long): TongueOutInjectionState {
+    if (consecutiveOutFrames == 0) return this
+    val age = msSinceLastOut + elapsedMs
+    return if (age > TONGUE_OUT_MAX_HOLD_MS) TongueOutInjectionState() else copy(msSinceLastOut = age)
+}
+
+/**
+ * Incrémente sur `TONGUE_OUT`, remet à zéro sur `TONGUE_IN` et `null` (bouche fermée).
+ *
+ * `UNDECIDED` ne confirme rien, mais n'éteint pas non plus une langue déjà confirmée (23 décembre
+ * 2026) : pendant une vraie tenue, le score passe régulièrement sous la marge, et la valeur envoyée
+ * clignotait. Rejoué sur deux calibrations réelles, la langue reste vue 95 % du temps au lieu de 70 %
+ * sur la plus difficile, sans fausse détection de plus. Y mettent fin : un "non" franc, la bouche qui se
+ * ferme, ou [TONGUE_OUT_MAX_HOLD_MS] sans confirmation ([aged]).
+ */
+internal fun TongueOutInjectionState.next(classification: TongueEmbeddingClassification?): TongueOutInjectionState = when (classification) {
+    TongueEmbeddingClassification.TONGUE_OUT -> TongueOutInjectionState(consecutiveOutFrames + 1)
+    TongueEmbeddingClassification.UNDECIDED -> if (confirmed()) this else TongueOutInjectionState()
+    TongueEmbeddingClassification.TONGUE_IN, null -> TongueOutInjectionState()
+}
 
 internal fun TongueOutInjectionState.confirmed(
     requiredConsecutiveFrames: Int = DEFAULT_TONGUE_OUT_INJECTION_CONSECUTIVE_FRAMES,
@@ -47,7 +72,7 @@ internal fun TongueOutInjectionState.confirmed(
  * où `embed()` a été sauté par la contre-pression anti-ANR
  * (`MainViewModel.TONGUE_EMBEDDING_MIN_INTERVAL_MS`, ~150ms) passait alors `null` à `next()`,
  * remettant [TongueOutInjectionState.consecutiveOutFrames] à zéro exactement comme une vraie
- * classification négative. Or les frames caméra arrivent à 20-60Hz (16-50ms) tandis qu'une
+ * classification négative. Or les frames caméra arrivent à 20-30Hz (33-50ms) tandis qu'une
  * classification fraîche n'est disponible que toutes les ~150-230ms (mesuré sur device) --
  * presque toutes les frames entre deux tentatives réussies remettaient donc le compteur à zéro
  * avant qu'il puisse jamais atteindre [DEFAULT_TONGUE_OUT_INJECTION_CONSECUTIVE_FRAMES], rendant

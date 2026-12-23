@@ -2,6 +2,7 @@ package com.guyiome.androidmocap.tracking
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.mediapipe.framework.MediaPipeException
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -12,11 +13,9 @@ import com.guyiome.androidmocap.logging.AppLog
 
 /**
  * Enrobe MediaPipe Image Embedder pour l'étage 3 de la cascade de détection de la langue tirée
- * -- même mécanique de repli GPU->CPU que [FaceLandmarkerHelper], mais
- * en [RunningMode.IMAGE] (appel synchrone [embed]) plutôt que `LIVE_STREAM` : l'embedding ne tourne
- * que sur de rares frames déjà filtrées par les étages 1+2 (quelques Hz au plus, jamais le flux
- * 20-60Hz du tracking), pas besoin de la machinerie asynchrone (`detectAsync`/`ResultListener`)
- * qu'utilise [FaceLandmarkerHelper].
+ * -- même mécanique de repli GPU->CPU que [FaceLandmarkerHelper], mais en [RunningMode.IMAGE] : l'embedding
+ * ne tourne que sur de rares frames déjà filtrées par les étages 1+2 (quelques Hz au plus), sans lien
+ * entre elles, pas sur le flux du tracking.
  *
  * Le modèle (`image_embedder.tflite`, MobileNetV3-small) est appliqué sur le recadrage buccal --
  * une image très différente de ce sur quoi ce modèle a été entraîné (photos naturelles). Ce n'est
@@ -41,6 +40,9 @@ class TongueEmbeddingHelper(
 
         /** Doit être téléchargé manuellement et placé dans app/src/main/assets -- voir le README. */
         private const val MODEL_ASSET_PATH = "image_embedder.tflite"
+
+        /** Nom de son fichier dans le cache GPU, voir [gpuOptionsWithKernelCache]. */
+        private const val KERNEL_CACHE_NAME = "image_embedder"
     }
 
     private var imageEmbedder: ImageEmbedder? = null
@@ -60,7 +62,9 @@ class TongueEmbeddingHelper(
      */
     fun setup(): Boolean {
         if (tierConfig.preferGpuDelegate && !forceGpuUnavailable) {
-            val gpuOk = tryCreateEmbedder(Delegate.GPU)
+            // Second essai sans le cache, même raison que dans FaceLandmarkerHelper.setup().
+            val gpuOk = tryCreateEmbedder(Delegate.GPU, gpuOptionsWithKernelCache(context, KERNEL_CACHE_NAME)) ||
+                tryCreateEmbedder(Delegate.GPU)
             if (gpuOk) {
                 activeDelegateIsGpu = true
                 return true
@@ -75,21 +79,22 @@ class TongueEmbeddingHelper(
         return cpuOk
     }
 
-    private fun tryCreateEmbedder(delegate: Delegate): Boolean {
+    private fun tryCreateEmbedder(delegate: Delegate, gpuOptions: BaseOptions.DelegateOptions? = null): Boolean {
         return try {
             val baseOptions = BaseOptions.builder()
                 .setModelAssetPath(MODEL_ASSET_PATH)
                 .setDelegate(delegate)
+                .apply { if (gpuOptions != null) setDelegateOptions(gpuOptions) }
                 .build()
 
             val options = ImageEmbedder.ImageEmbedderOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.IMAGE)
-                // L2-normalisé : les magnitudes des embeddings restent bien comportées pour un
-                // éventuel log diagnostic des normes brutes -- sans effet sur la similarité cosinus
-                // elle-même (déjà invariante à l'échelle par construction).
+                // L2-normalisé, et à garder ainsi : le modèle appris à la calibration dépend de
+                // l'échelle des embeddings. Retirer la normalisation fausserait, sans aucune erreur,
+                // toutes les calibrations déjà enregistrées.
                 .setL2Normalize(true)
-                // Embeddings flottants, pas quantifiés -- classifyTongueState (TongueEmbeddingClassifier.kt)
+                // Embeddings flottants, pas quantifiés -- classifyTongueScore (TongueEmbeddingClassifier.kt)
                 // travaille sur FloatArray, un embedding quantifié demanderait une comparaison différente.
                 .setQuantize(false)
                 .build()
@@ -98,18 +103,19 @@ class TongueEmbeddingHelper(
             imageEmbedder = ImageEmbedder.createFromOptions(context, options)
             true
         } catch (e: Exception) {
-            AppLog.e(TAG, "Échec de création de l'ImageEmbedder avec delegate=$delegate", e)
+            AppLog.e(TAG, "Échec de création de l'ImageEmbedder avec delegate=$delegate, cache=${gpuOptions != null}", e)
             false
         }
     }
 
     /**
-     * Calcule l'embedding de [bitmap] (déjà recadré sur la zone buccale, voir `mouthCropRegion` dans
-     * `LipLandmarks.kt`) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
+     * Calcule l'embedding de [bitmap] (image de la bouche déjà découpée et redressée, voir
+     * [renderMouthBitmap]) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
      * par les étages 1+2, jamais en continu. `null` en cas d'échec (embedder pas prêt, image
      * invalide, aucun embedding renvoyé) plutôt qu'une exception -- même contrat que
      * `sampleMouthTonguePixelRatio` (MainViewModel.kt) dans le même genre de situation.
      */
+    @Synchronized
     fun embed(bitmap: Bitmap): FloatArray? {
         val embedder = imageEmbedder ?: return null
         return try {
@@ -122,8 +128,18 @@ class TongueEmbeddingHelper(
         }
     }
 
+    /**
+     * Attend la fin d'un [embed] en cours (`@Synchronized` sur les deux) : le réglage peut être éteint pendant
+     * qu'il calcule sur un autre fil, et fermer MediaPipe à ce moment-là fait planter l'app.
+     */
+    @Synchronized
     fun close() {
-        imageEmbedder?.close()
+        try {
+            imageEmbedder?.close()
+        } catch (e: MediaPipeException) {
+            // Même cas que dans FaceLandmarkerHelper.close().
+            AppLog.w(TAG, "Erreur à la fermeture de l'ImageEmbedder", e)
+        }
         imageEmbedder = null
     }
 }

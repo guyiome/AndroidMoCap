@@ -172,7 +172,7 @@ class VTubeStudioSender(
                     .forEach { sendLogged(socket, "ParameterCreationRequest", it) }
             }
             VTubeStudioConnectionState.ParametersRegistered -> {
-                // Pas de sendLogged() ici volontairement (20-60 Hz) -- inonderait logcat pour un
+                // Pas de sendLogged() ici volontairement (20-30 Hz) -- inonderait logcat pour un
                 // envoi en régime établi, contrairement à la phase de connexion (ouverture, auth,
                 // création des paramètres) qui ne survient qu'une fois et vaut la peine d'être tracée.
                 if (!result.faceDetected || result.blendshapes.isEmpty()) return

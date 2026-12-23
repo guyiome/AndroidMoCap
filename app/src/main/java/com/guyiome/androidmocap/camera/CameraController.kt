@@ -3,11 +3,15 @@ package com.guyiome.androidmocap.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.ImageFormat
+import android.hardware.camera2.CaptureRequest
 import android.os.SystemClock
+import android.util.Range
 import android.util.Size
+import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -22,12 +26,14 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.MPImage
 import com.guyiome.androidmocap.R
 import com.guyiome.androidmocap.logging.AppLog
+import com.guyiome.androidmocap.tracking.isFrameDue
+import com.guyiome.androidmocap.tracking.steadyFrameRate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Pilote la caméra frontale via CameraX et transmet chaque frame (déjà tournée pour être
- * "à l'endroit") au callback [onFrame] pour inférence MediaPipe.
+ * Pilote la caméra frontale via CameraX et transmet chaque frame (tournée "à l'endroit" par CameraX) au
+ * callback [onFrame] pour inférence MediaPipe.
  *
  * Important : on ne mirroir PAS l'image envoyée au modèle (seul le PreviewView affiché à l'écran
  * est mirroré automatiquement par CameraX) -- sinon les blendshapes "Left"/"Right" seraient inversés
@@ -46,16 +52,13 @@ class CameraController(
         private const val TAG = "CameraController"
 
         // Nombre de bitmaps "en vol" toléré (envoyés à MediaPipe, résultat pas encore reçu) avant
-        // qu'on se mette à laisser tomber des frames plutôt que d'attendre -- MediaPipe ne devrait
-        // quasiment jamais avoir plus d'une frame de retard en LIVE_STREAM, 3 laisse une marge de
-        // sécurité sans risquer une file qui grossit indéfiniment si le device peine.
+        // qu'on se mette à laisser tomber des frames plutôt que d'attendre. Trois, c'est un en cours
+        // d'analyse, un en attente et un qu'on remplit (voir LatestFrameWorker).
         private const val MAX_TRACKED_BITMAPS = 3
 
         // Résolution demandée pour l'analyse ImageAnalysis (donc CameraX/MediaPipe -- n'affecte pas
-        // l'aperçu affiché à l'écran, un usage caméra séparé) -- palier STANDARD/COMPATIBLE
-        // uniquement (OPTIMAL utilise sa propre capture caméra ARCore,
-        // hors de ce fichier). MediaPipe recadre et redimensionne l'image en interne quelle que soit
-        // sa résolution d'entrée (doc officielle Face Landmarker) -- au-delà d'un certain point, plus
+        // l'aperçu affiché à l'écran, un usage caméra séparé). MediaPipe recadre et redimensionne
+        // l'image en interne quelle que soit sa résolution d'entrée (doc officielle Face Landmarker) -- au-delà d'un certain point, plus
         // de pixels ne rapporte donc aucune précision de détection en plus, seulement du coût pur
         // (décodage, copie/rotation du bitmap déjà identifiée comme point chaud, mémoire). Valeur
         // volontairement la même pour les deux paliers plutôt que différenciée -- MediaPipe recadrant
@@ -66,16 +69,6 @@ class CameraController(
         // sur device (mesurer le coût par frame avant/après plutôt que deviner plus loin), même
         // traitement que les autres seuils non calés sur device de ce projet.
         private val CAMERA_ANALYSIS_TARGET_RESOLUTION = Size(640, 480)
-
-        /**
-         * Dimensions (largeur, hauteur) du bitmap final une fois la rotation caméra appliquée --
-         * extrait en fonction pure (aucune dépendance Android) pour être testable en JVM, voir
-         * [processFrame] qui en dépend pour dimensionner le bitmap cible.
-         */
-        internal fun rotatedDimensions(width: Int, height: Int, rotationDegrees: Int): Pair<Int, Int> {
-            val swapDimensions = rotationDegrees == 90 || rotationDegrees == 270
-            return if (swapDimensions) height to width else width to height
-        }
     }
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -94,39 +87,36 @@ class CameraController(
     private var previewUseCase: Preview? = null
     private var previewEnabled: Boolean = true
 
+    /** Ce dont CameraX a tourné l'image pour suivre l'affichage (`Surface.ROTATION_*`) : 0 en portrait. */
+    val imageRotation: Int
+        get() = imageAnalysis?.targetRotation ?: Surface.ROTATION_0
+
     // --- Débit cible (palier) : évite de traiter plus de frames que nécessaire sur les appareils
     // d'entrée de gamme (voir TrackingTierSelector.targetFps, jusqu'ici jamais appliqué nulle
     // part). La frame est ignorée AVANT toute allocation/rotation -- c'est là qu'est le coût réel. ---
     @Volatile private var targetFps: Int = initialTargetFps.coerceAtLeast(1)
-    @Volatile private var minFrameIntervalMs: Long = 1000L / targetFps
     private var lastAcceptedFrameElapsedMs: Long = 0L
 
     // --- Pool de bitmaps réutilisés pour éviter une allocation à chaque frame (c'était le
     // principal point chaud du pipeline). Un bitmap n'est rendu au pool des "libres" qu'une fois
-    // que MediaPipe a fini de le lire (voir releaseFrame(), appelé depuis FaceLandmarkerHelper
-    // quand le résultat de CE frame précis arrive) -- jamais réécrit pendant qu'il est encore en
-    // cours d'analyse. Accès protégé par [poolLock] car releaseFrame() est appelé depuis le thread
-    // de callback de MediaPipe, différent de celui de la caméra.
+    // que MediaPipe a fini de le lire (voir releaseFrame(), que FaceLandmarkerHelper appelle pour
+    // chaque frame, analysé ou écarté) -- jamais réécrit pendant qu'il est encore en cours
+    // d'analyse. Accès protégé par [poolLock] car releaseFrame() est appelé depuis le fil
+    // d'analyse, différent de celui de la caméra.
     //
-    // Suivi par timestamp de frame (Long), PAS par l'objet MPImage lui-même : MediaPipe peut très
-    // bien convertir/envelopper l'image en interne avant de l'échoir dans le résultat, auquel cas
-    // ce n'est plus le même objet et une comparaison par identité ne matche jamais -- observé en
-    // pratique : le pool se bloquait après [MAX_TRACKED_BITMAPS] frames (plus aucune ne se
-    // libérait), gelant tout le tracking (plus de données envoyées à VBridger/VMC) après un très
-    // court instant. Le timestamp, lui, est garanti par l'API LIVE_STREAM d'être renvoyé identique
-    // via FaceLandmarkerResult.timestampMs(). ---
+    // ⚠️ Un frame jamais rendu est une place perdue pour de bon : après MAX_TRACKED_BITMAPS, plus
+    // aucune image ne passe et le tracking gèle jusqu'au redémarrage, sans erreur, l'aperçu
+    // continuant de tourner. C'est arrivé avec le mode LIVE_STREAM de MediaPipe, qui jette des
+    // frames sans prévenir (revue de code du 16 novembre 2026, point 4.1). ---
     private val poolLock = Any()
     private val freeBitmaps = ArrayDeque<Bitmap>()
     private val inFlightBitmaps = HashMap<Long, Bitmap>()
 
-    // Bitmap tampon pour la copie brute (avant rotation) -- purement transitoire, entièrement
-    // écrit puis lu de façon synchrone dans processFrame() sur l'unique thread caméra : aucun
-    // risque à le réutiliser directement, contrairement aux bitmaps du pool ci-dessus qui partent
-    // vers MediaPipe.
-    private var rawScratchBitmap: Bitmap? = null
-    private var cachedRotationDegrees: Int = Int.MIN_VALUE
-    private var cachedRotationMatrix: Matrix? = null
-    private val rotationPaint = Paint().apply { isFilterBitmap = false }
+    // Bitmap tampon de copyImage() -- écrit puis lu de façon synchrone sur l'unique thread caméra :
+    // aucun risque à le réutiliser directement, contrairement aux bitmaps du pool ci-dessus qui
+    // partent vers MediaPipe.
+    private var paddedScratchBitmap: Bitmap? = null
+    private var conversionFailureLogged: Boolean = false
 
     fun start(previewView: PreviewView) {
         this.previewView = previewView
@@ -141,7 +131,6 @@ class CameraController(
     /** Ajuste le débit cible à chaud (ex. rétrogradation de palier en cas de throttling thermique). */
     fun setTargetFps(fps: Int) {
         targetFps = fps.coerceAtLeast(1)
-        minFrameIntervalMs = 1000L / targetFps
     }
 
     /**
@@ -170,7 +159,11 @@ class CameraController(
         val analysis = ImageAnalysis.Builder()
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            // CameraX tourne l'image pendant sa conversion en RGBA, bien plus vite qu'un Canvas ensuite :
+            // 1 ms au lieu de 6 sur un ROG Phone II (23 décembre 2026).
+            .setOutputImageRotationEnabled(true)
             .setResolutionSelector(resolutionSelector)
+            .also { requestSteadyFrameRate(provider, it) }
             .build()
             .also { it.setAnalyzer(cameraExecutor) { imageProxy -> processFrame(imageProxy) } }
 
@@ -185,6 +178,25 @@ class CameraController(
             AppLog.e(TAG, "Échec de bind CameraX (analyse)", e)
             onError(context.getString(R.string.error_camera_analysis_bind_failed, e.message ?: ""))
         }
+    }
+
+    /**
+     * Demande une cadence stable à la caméra, voir [steadyFrameRate]. Posée sur l'analyse, qui reste
+     * liée en permanence, et non sur l'aperçu, retiré en mode économie d'énergie. Facultatif : en cas
+     * d'échec, la caméra garde le réglage par défaut de CameraX.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun requestSteadyFrameRate(provider: ProcessCameraProvider, builder: ImageAnalysis.Builder) {
+        val supported = runCatching {
+            provider.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA).supportedFrameRateRanges.map { it.lower to it.upper }
+        }.onFailure { AppLog.w(TAG, "Cadences caméra illisibles, réglage par défaut conservé", it) }.getOrDefault(emptyList())
+        val chosen = steadyFrameRate(supported)
+        AppLog.i(TAG, "Cadence caméra demandée : $chosen (proposées : $supported)")
+        if (chosen == null) return
+        Camera2Interop.Extender(builder).setCaptureRequestOption(
+            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+            Range(chosen.first, chosen.second),
+        )
     }
 
     private fun bindPreview() {
@@ -211,43 +223,25 @@ class CameraController(
     private fun processFrame(imageProxy: ImageProxy) {
         imageProxy.use { proxy ->
             val nowElapsed = SystemClock.elapsedRealtime()
-            if (nowElapsed - lastAcceptedFrameElapsedMs < minFrameIntervalMs) {
+            if (!isFrameDue(nowElapsed - lastAcceptedFrameElapsedMs, targetFps)) {
                 // Frame ignorée pour respecter le débit cible du palier -- avant toute
                 // allocation/rotation, c'est là qu'est le coût réel sur les appareils d'entrée de
                 // gamme (voir TrackingTier).
                 return
             }
+            // Quand sa conversion en RGBA échoue, CameraX livre l'image de la caméra telle quelle.
+            if (proxy.format == ImageFormat.YUV_420_888) {
+                if (!conversionFailureLogged) AppLog.w(TAG, "Image non convertie par CameraX, ignorée (signalé une fois)")
+                conversionFailureLogged = true
+                return
+            }
             lastAcceptedFrameElapsedMs = nowElapsed
 
-            val rotationDegrees = proxy.imageInfo.rotationDegrees
-            val (outWidth, outHeight) = rotatedDimensions(proxy.width, proxy.height, rotationDegrees)
-
-            val target = acquirePooledBitmap(outWidth, outHeight)
+            val target = acquirePooledBitmap(proxy.width, proxy.height)
                 // Pool épuisé : MediaPipe a plusieurs frames de retard -- on laisse tomber celle-ci
                 // plutôt que d'attendre ou d'allouer indéfiniment.
                 ?: return
-
-            if (rotationDegrees == 0) {
-                target.copyPixelsFromBuffer(proxy.planes[0].buffer)
-            } else {
-                val raw = rawScratchBitmap?.takeIf { it.width == proxy.width && it.height == proxy.height }
-                    ?: Bitmap.createBitmap(proxy.width, proxy.height, Bitmap.Config.ARGB_8888)
-                        .also { rawScratchBitmap = it }
-                raw.copyPixelsFromBuffer(proxy.planes[0].buffer)
-
-                // L'angle de rotation caméra est constant pour toute la session (app verrouillée
-                // portrait) -- la matrice n'est donc recalculée que si jamais il change.
-                if (cachedRotationDegrees != rotationDegrees) {
-                    cachedRotationDegrees = rotationDegrees
-                    cachedRotationMatrix = Matrix().apply {
-                        postRotate(rotationDegrees.toFloat())
-                        val bounds = RectF(0f, 0f, proxy.width.toFloat(), proxy.height.toFloat())
-                        mapRect(bounds)
-                        postTranslate(-bounds.left, -bounds.top)
-                    }
-                }
-                Canvas(target).drawBitmap(raw, cachedRotationMatrix!!, rotationPaint)
-            }
+            copyImage(proxy.planes[0], target)
 
             val mpImage = BitmapImageBuilder(target).build()
             val frameTimeMs = SystemClock.uptimeMillis()
@@ -257,10 +251,30 @@ class CameraController(
     }
 
     /**
-     * À appeler une fois que MediaPipe a terminé de traiter le frame portant ce timestamp (voir
-     * [com.guyiome.androidmocap.tracking.FaceLandmarkerHelper], qui le reçoit en écho via
-     * `FaceLandmarkerResult.timestampMs()`) -- rend son bitmap réutilisable pour une frame future,
-     * sans jamais risquer d'écraser une image encore en cours d'analyse.
+     * Copie l'image livrée par CameraX dans [target]. ⚠️ Ses lignes peuvent être plus longues que l'image : 512
+     * pixels pour 480 utiles sur un RedMagic 11 Pro, et une copie directe donnerait une image cisaillée.
+     */
+    private fun copyImage(plane: ImageProxy.PlaneProxy, target: Bitmap) {
+        val rowWidth = plane.rowStride / plane.pixelStride
+        if (rowWidth == target.width) {
+            target.copyPixelsFromBuffer(plane.buffer)
+            return
+        }
+        val padded = paddedScratchBitmap?.takeIf { it.width == rowWidth && it.height == target.height }
+            ?: Bitmap.createBitmap(rowWidth, target.height, Bitmap.Config.ARGB_8888)
+                .also {
+                    it.setHasAlpha(false) // simple copie au dessin, pas de mélange avec l'image d'avant
+                    paddedScratchBitmap = it
+                }
+        padded.copyPixelsFromBuffer(plane.buffer)
+        Canvas(target).drawBitmap(padded, 0f, 0f, null)
+    }
+
+    /**
+     * À appeler une fois que le frame portant ce timestamp ne sert plus, analysé ou écarté (voir
+     * [com.guyiome.androidmocap.tracking.FaceLandmarkerHelper], `onFrameProcessed`) -- rend son bitmap
+     * réutilisable pour une frame future, sans jamais risquer d'écraser une image encore en cours
+     * d'analyse.
      */
     fun releaseFrame(frameTimeMs: Long) {
         val bitmap = synchronized(poolLock) { inFlightBitmaps.remove(frameTimeMs) } ?: return
@@ -271,7 +285,7 @@ class CameraController(
      * Lecture seule d'un bitmap encore "en vol" dans le pool, SANS le retirer (contrairement à
      * [releaseFrame]) -- destiné à un accès pixel synchrone et de courte durée (cascade de
      * détection de la langue tirée, étage 2) pendant la fenêtre garantie
-     * où ce frame n'a pas encore été recyclé : `FaceLandmarkerHelper.onLiveStreamResult()` appelle
+     * où ce frame n'a pas encore été recyclé : `FaceLandmarkerHelper` appelle
      * `onResult(...)` (= `MainViewModel.handleTrackingResult()`) *avant* `onFrameProcessed(...)` (=
      * `releaseFrame()`), de façon synchrone sur le même thread -- appeler exclusivement depuis
      * `handleTrackingResult()`. Ne JAMAIS conserver la référence retournée au-delà de cet appel
@@ -284,17 +298,19 @@ class CameraController(
         val match = freeBitmaps.firstOrNull { it.width == width && it.height == height }
         if (match != null) {
             freeBitmaps.remove(match)
-            return@synchronized match
+            return match
         }
         // Bitmaps libres d'une taille différente (résolution caméra changée en cours de route,
         // cas rare) : on les abandonne plutôt que de les garder indéfiniment en mémoire.
         freeBitmaps.clear()
-        if (inFlightBitmaps.size >= MAX_TRACKED_BITMAPS) return@synchronized null
-        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        if (inFlightBitmaps.size >= MAX_TRACKED_BITMAPS) return null
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     }
 
     fun stop() {
-        cameraProvider?.unbindAll()
+        // Seulement ses propres usages : unbindAll() couperait aussi la caméra d'une app relancée avant que
+        // l'ancienne instance ait fini de se fermer, sans aucune erreur (vu sur un RedMagic 11 Pro).
+        cameraProvider?.unbind(imageAnalysis, previewUseCase)
         cameraExecutor.shutdown()
         // Remis à null (relecture globale du 7 août 2026) : sans ça, bindImageAnalysis()/
         // bindPreview() no-opaient silencieusement sur ces références encore non-null si start()

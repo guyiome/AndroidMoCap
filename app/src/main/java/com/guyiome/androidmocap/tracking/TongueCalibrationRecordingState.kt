@@ -1,172 +1,118 @@
 package com.guyiome.androidmocap.tracking
 
 /** Publique (pas `internal`) : exposée dans `MainUiState`, elle-même publique -- même précédent que
- *  `TrackingTier`. */
-enum class TongueCalibrationPhase { IDLE, PREPARE_TONGUE_OUT, RECORDING_TONGUE_OUT, PREPARE_TONGUE_IN, RECORDING_TONGUE_IN, DONE }
+ *  `TrackingTier`. Déclarées dans l'ordre où elles s'enchaînent, voir [tick]. */
+enum class TongueCalibrationPhase {
+    IDLE,
+    PREPARE_TONGUE_OUT,
+    RECORDING_TONGUE_OUT,
+    PREPARE_TONGUE_IN,
+    RECORDING_TONGUE_IN,
+    PREPARE_MOUTH_OPEN,
+    RECORDING_MOUTH_OPEN,
+    DONE,
+}
+
+/** Pause laissée pour prendre la pose, sans enregistrement. */
+internal val TongueCalibrationPhase.isPreparation: Boolean
+    get() = this == TongueCalibrationPhase.PREPARE_TONGUE_OUT ||
+        this == TongueCalibrationPhase.PREPARE_TONGUE_IN ||
+        this == TongueCalibrationPhase.PREPARE_MOUTH_OPEN
+
+/** Issue d'une calibration -- l'écran doit annoncer ce qui s'est vraiment passé, pas le déduire d'une
+ *  calibration précédente. Publique pour la même raison que [TongueCalibrationPhase]. */
+enum class TongueCalibrationOutcome {
+    SAVED,
+
+    /** Pas assez d'images exploitables : visage hors champ, en pratique. L'ancienne calibration reste en place. */
+    FAILED,
+
+    /** Modèle d'image non chargé : poser ne servirait à rien, et mieux se cadrer non plus. */
+    UNAVAILABLE,
+}
+
+/** Calibration en cours, pause comprise. */
+internal val TongueCalibrationPhase.isActive: Boolean
+    get() = this != TongueCalibrationPhase.IDLE && this != TongueCalibrationPhase.DONE
 
 /**
- * Machine à état pure pilotant l'enregistrement d'une calibration de l'étage 3 : "langue dehors"
- * puis "langue rentrée", quelques secondes chacune -- même famille que
+ * Machine à état pure pilotant l'enregistrement d'une calibration de l'étage 3 -- même famille que
  * `CalibrationAnomalyState`/`ThermalThrottleState`, aucune dépendance Android, pilotée tick par tick
- * (temps écoulé + embedding optionnel de la frame) depuis `MainViewModel` plutôt que d'implémenter
- * cette logique de comptage directement dans le ViewModel.
+ * (temps écoulé + embedding optionnel de la frame) depuis `MainViewModel`.
  *
- * Une pause précède chaque phase d'enregistrement -- motif uniforme "pause / capture / pause /
- * capture" : [TongueCalibrationPhase.PREPARE_TONGUE_IN] entre les deux enregistrements (ajoutée le
- * 11 août 2026, retour utilisateur après un premier essai de calibration faible) et
- * [TongueCalibrationPhase.PREPARE_TONGUE_OUT] avant le tout premier enregistrement (ajoutée le
- * 13 août 2026, même demande explicite pour la même raison : laisser le temps de prendre la pose
- * plutôt que de commencer à accumuler dès l'appui sur le bouton). Sans pause, la transition vers un
- * enregistrement est instantanée, risquant de capturer des frames de transition (pose pas encore
- * stabilisée) dans l'accumulateur qui suit. Aucune accumulation pendant une pause.
+ * Trois poses, chacune précédée d'une pause pour la prendre (rien n'est enregistré pendant une pause :
+ * une transition mal classée fausserait l'apprentissage) :
+ *
+ * 1. langue dehors, en la bougeant et en ouvrant plus ou moins la bouche ;
+ * 2. langue rentrée, bouche en usage normal (parler, sourire, lèvre mordue) ;
+ * 3. **bouche grande ouverte, langue rentrée** -- ajoutée le 23 décembre 2026. Demandée jusque-là en
+ *    passant dans la pose 2, elle y manquait en pratique (mesuré sur device : bouche ouverte moins de
+ *    deux secondes sur six), et "bouche ouverte" devenait alors le signe même d'une langue tirée.
  */
 internal data class TongueCalibrationRecordingState(
     val phase: TongueCalibrationPhase = TongueCalibrationPhase.IDLE,
-    val tongueOutAccumulator: EmbeddingAccumulator = EmbeddingAccumulator(),
-    val tongueInAccumulator: EmbeddingAccumulator = EmbeddingAccumulator(),
+    val tongueOutSamples: List<FloatArray> = emptyList(),
+    val tongueInSamples: List<FloatArray> = emptyList(),
+    val mouthOpenSamples: List<FloatArray> = emptyList(),
     val elapsedMsInPhase: Long = 0L,
 )
 
-/** Unité de base pour les durées d'enregistrement de calibration -- provisoire, réglable en
- *  pratique via `AppSettingsStore.tongueCalibrationRecordingDurationMs` (panneau debug) plutôt que
- *  codée en dur, vu le nombre de sessions de réglage qu'ont demandé les étages 1/2. Ne pilote plus
- *  directement la durée d'une phase depuis le 13 août 2026 : les deux phases en dérivent
- *  désormais par multiplicateur, voir [DEFAULT_TONGUE_OUT_RECORDING_DURATION_MS] et
- *  [DEFAULT_TONGUE_IN_RECORDING_DURATION_MS]. */
+/** Unité de base réglable (panneau debug, `AppSettingsStore.tongueCalibrationRecordingDurationMs`) ;
+ *  la durée réelle d'un enregistrement en est le multiple [CALIBRATION_RECORDING_MULTIPLIER]. */
 internal const val DEFAULT_CALIBRATION_RECORDING_DURATION_MS = 3000L
 
-/** Durée par défaut de chaque pause de préparation (avant "langue dehors" ET entre les deux
- *  enregistrements) -- pas encore réglable depuis le panneau debug (contrairement à la durée
- *  d'enregistrement), jugé moins critique. Portée à 3000ms le 13 août 2026 (était 2000ms, utilisée
- *  alors uniquement entre les deux phases) au moment d'ajouter la pause avant "langue dehors" --
- *  demande explicite de l'utilisateur, valeur reprise telle quelle plutôt que d'introduire une
- *  troisième durée à régler séparément. */
+/** Commun aux trois poses : chacune doit laisser le temps de varier le geste, pas juste de le tenir. */
+internal const val CALIBRATION_RECORDING_MULTIPLIER = 2L
+
+/**
+ * Part du début de chaque enregistrement qui n'est pas retenue (1,5 s sur 6) : la consigne vient de
+ * changer à l'écran, la pose n'est pas encore prise. Mesuré le 23 décembre 2026 sur une vraie
+ * calibration : la langue était encore dehors pendant la première seconde de "langue rentrée", de quoi
+ * apprendre l'inverse de ce qu'il faut. L'écarter fait passer la séparation des poses (AUC, sur des
+ * exemples non appris) de 0,73 à 0,97.
+ */
+internal const val CALIBRATION_SETTLING_FRACTION = 0.25f
+
+/** Durée de chaque pause de préparation -- valeur demandée par l'utilisateur (13 août 2026). */
 internal const val DEFAULT_CALIBRATION_PREPARE_DURATION_MS = 3000L
 
-/**
- * Multiplicateur appliqué à l'unité de base pour obtenir la durée de la phase "langue dehors" --
- * source unique de vérité, utilisée à la fois pour [DEFAULT_TONGUE_OUT_RECORDING_DURATION_MS] et
- * par `MainViewModel` pour dériver la durée réelle (réglable) de cette phase.
- *
- * Doublé le 13 août 2026, en symétrie avec
- * [TONGUE_IN_RECORDING_MULTIPLIER] : jusque-là seule la phase "langue rentrée" avait été allongée
- * (voir son kdoc) pour couvrir une variation pendant l'enregistrement plutôt qu'une pose statique.
- * Une fois les étages 1/2 retirés du filtre dur (voir kdoc de `mouthGeometricGateOpen`,
- * `TongueOutGate.kt`), toute la discrimination repose sur l'étage 3 seul -- une référence "langue
- * dehors" plus riche (couvrant une légère variation de position/profondeur de la langue pendant la
- * tenue, pas seulement une pose figée) est le seul levier de fiabilité qui reste vraiment
- * pertinent, la marge de classification elle-même ne pouvant pas séparer un chevauchement réel
- * entre les deux classes (confirmé sur les données du 13 août 2026, voir kdoc de
- * `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`).
- */
-internal const val TONGUE_OUT_RECORDING_MULTIPLIER = 2L
-
-/** Durée par défaut de la phase "langue dehors" -- voir kdoc de [TONGUE_OUT_RECORDING_MULTIPLIER]. */
-internal const val DEFAULT_TONGUE_OUT_RECORDING_DURATION_MS =
-    DEFAULT_CALIBRATION_RECORDING_DURATION_MS * TONGUE_OUT_RECORDING_MULTIPLIER
-
-/**
- * Multiplicateur appliqué à l'unité de base pour obtenir la durée de la phase "langue rentrée" --
- * source unique de vérité, utilisée à la fois pour [DEFAULT_TONGUE_IN_RECORDING_DURATION_MS] et
- * par `MainViewModel` pour dériver la durée réelle (réglable) de cette phase, plutôt que deux
- * constantes indépendantes qui pourraient diverger.
- */
-internal const val TONGUE_IN_RECORDING_MULTIPLIER = 2L
-
-/**
- * Durée par défaut de la phase "langue rentrée" -- volontairement le double de l'unité de base
- * (session de diagnostic du 13 août 2026, confirmée sur device) : la
- * référence "langue rentrée" enregistrée jusqu'ici était une pose statique, bouche fermée -- jamais
- * avec mouvement de mâchoire. Or une bouche ouverte par un mouvement de mâchoire (langue toujours
- * rentrée) s'est révélée visuellement confondue avec "langue dehors" par le classifieur, avec un
- * chevauchement réel des deux classes en similarité cosinus (pas un simple problème de seuil de
- * marge, voir `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`). Élargir la référence pour
- * qu'elle couvre aussi cette variation demande plusieurs cycles d'ouverture/fermeture de mâchoire
- * pendant l'enregistrement, d'où une durée doublée. La phase "langue dehors" reçoit désormais le
- * même traitement (même multiplicateur sur la même unité de base) -- voir
- * [TONGUE_OUT_RECORDING_MULTIPLIER].
- */
-internal const val DEFAULT_TONGUE_IN_RECORDING_DURATION_MS =
-    DEFAULT_CALIBRATION_RECORDING_DURATION_MS * TONGUE_IN_RECORDING_MULTIPLIER
-
-/** Démarre par la pause de préparation avant "langue dehors" (voir kdoc de classe, ajoutée le
- *  13 août 2026) -- plus de saut direct en enregistrement. Nommée différemment de
- *  `MainViewModel.startTongueCalibration()` (qui l'appelle) pour éviter une collision de noms qui
- *  bouclerait sur la méthode membre plutôt que cette fonction top-level. */
+/** Démarre par la première pause. Nommée différemment de `MainViewModel.startTongueCalibration()`,
+ *  qui l'appelle, pour ne pas boucler sur la méthode membre. */
 internal fun newTongueCalibrationRecording(): TongueCalibrationRecordingState =
     TongueCalibrationRecordingState(phase = TongueCalibrationPhase.PREPARE_TONGUE_OUT)
 
 /**
- * Avance la machine d'un pas de temps [elapsedMs], en intégrant [embedding] si non-null (ignoré
- * pendant les deux phases `PREPARE_*`, qui n'accumulent jamais) -- peut être `null` si aucun
- * embedding n'a pu être calculé pour ce tick (visage non détecté, étages 1/2 fermés le temps d'une
- * frame -- rare mais possible même en calibration guidée) : le sample est alors simplement sauté,
- * la durée continue de s'écouler sans lui. Transition automatique
- * `PREPARE_TONGUE_OUT` -> `RECORDING_TONGUE_OUT` -> `PREPARE_TONGUE_IN` -> `RECORDING_TONGUE_IN` ->
- * `DONE` une fois [prepareDurationMs]/[durationMs]/[tongueInDurationMs] atteint ou dépassé pour la
- * phase courante (`>=`, pas `==` : robuste à un pas de temps qui dépasse la frontière sans tomber
- * pile dessus). No-op si déjà `IDLE` ou `DONE`.
- *
- * [prepareDurationMs] partagé par les deux pauses (`PREPARE_TONGUE_OUT` ET `PREPARE_TONGUE_IN`) --
- * une seule durée à régler plutôt que deux qui pourraient diverger sans raison, voir kdoc de
- * [DEFAULT_CALIBRATION_PREPARE_DURATION_MS].
- *
- * [tongueInDurationMs] distinct de [durationMs] depuis le 13 août 2026 -- voir le kdoc de
- * [DEFAULT_TONGUE_IN_RECORDING_DURATION_MS] pour le raisonnement (la phase "langue rentrée" a
- * besoin de plus de temps pour couvrir plusieurs cycles de mouvement de mâchoire). [durationMs]
- * (phase "langue dehors") reçoit le même traitement depuis la même date -- voir
- * [DEFAULT_TONGUE_OUT_RECORDING_DURATION_MS].
+ * Avance la machine de [elapsedMs]. [embedding] est ajouté aux exemples de la pose en cours, ignoré
+ * pendant une pause et au début d'une pose ([CALIBRATION_SETTLING_FRACTION]), et peut être `null` (visage
+ * perdu le temps d'une frame) : le temps s'écoule alors sans lui. Passe à la phase suivante une fois sa durée atteinte ou dépassée (`>=` : robuste à un pas
+ * qui saute la frontière). No-op si déjà `IDLE` ou `DONE`.
  */
 internal fun TongueCalibrationRecordingState.tick(
     elapsedMs: Long,
     embedding: FloatArray?,
-    durationMs: Long = DEFAULT_TONGUE_OUT_RECORDING_DURATION_MS,
+    recordingDurationMs: Long = DEFAULT_CALIBRATION_RECORDING_DURATION_MS * CALIBRATION_RECORDING_MULTIPLIER,
     prepareDurationMs: Long = DEFAULT_CALIBRATION_PREPARE_DURATION_MS,
-    tongueInDurationMs: Long = DEFAULT_TONGUE_IN_RECORDING_DURATION_MS,
-): TongueCalibrationRecordingState = when (phase) {
-    TongueCalibrationPhase.IDLE, TongueCalibrationPhase.DONE -> this
-    TongueCalibrationPhase.PREPARE_TONGUE_OUT -> {
-        val nextElapsed = elapsedMsInPhase + elapsedMs
-        if (nextElapsed >= prepareDurationMs) {
-            copy(phase = TongueCalibrationPhase.RECORDING_TONGUE_OUT, elapsedMsInPhase = 0L)
-        } else {
-            copy(elapsedMsInPhase = nextElapsed)
+): TongueCalibrationRecordingState {
+    if (!phase.isActive) return this
+    val nextElapsed = elapsedMsInPhase + elapsedMs
+    val recorded = if (embedding == null || nextElapsed < recordingDurationMs * CALIBRATION_SETTLING_FRACTION) {
+        this
+    } else {
+        when (phase) {
+            TongueCalibrationPhase.RECORDING_TONGUE_OUT -> copy(tongueOutSamples = tongueOutSamples + embedding)
+            TongueCalibrationPhase.RECORDING_TONGUE_IN -> copy(tongueInSamples = tongueInSamples + embedding)
+            TongueCalibrationPhase.RECORDING_MOUTH_OPEN -> copy(mouthOpenSamples = mouthOpenSamples + embedding)
+            else -> this
         }
     }
-    TongueCalibrationPhase.RECORDING_TONGUE_OUT -> {
-        val nextAccumulator = if (embedding != null) tongueOutAccumulator.accumulate(embedding) else tongueOutAccumulator
-        val nextElapsed = elapsedMsInPhase + elapsedMs
-        if (nextElapsed >= durationMs) {
-            copy(phase = TongueCalibrationPhase.PREPARE_TONGUE_IN, tongueOutAccumulator = nextAccumulator, elapsedMsInPhase = 0L)
-        } else {
-            copy(tongueOutAccumulator = nextAccumulator, elapsedMsInPhase = nextElapsed)
-        }
-    }
-    TongueCalibrationPhase.PREPARE_TONGUE_IN -> {
-        val nextElapsed = elapsedMsInPhase + elapsedMs
-        if (nextElapsed >= prepareDurationMs) {
-            copy(phase = TongueCalibrationPhase.RECORDING_TONGUE_IN, elapsedMsInPhase = 0L)
-        } else {
-            copy(elapsedMsInPhase = nextElapsed)
-        }
-    }
-    TongueCalibrationPhase.RECORDING_TONGUE_IN -> {
-        val nextAccumulator = if (embedding != null) tongueInAccumulator.accumulate(embedding) else tongueInAccumulator
-        val nextElapsed = elapsedMsInPhase + elapsedMs
-        if (nextElapsed >= tongueInDurationMs) {
-            copy(phase = TongueCalibrationPhase.DONE, tongueInAccumulator = nextAccumulator, elapsedMsInPhase = 0L)
-        } else {
-            copy(tongueInAccumulator = nextAccumulator, elapsedMsInPhase = nextElapsed)
-        }
+    val phaseDurationMs = if (phase.isPreparation) prepareDurationMs else recordingDurationMs
+    return if (nextElapsed >= phaseDurationMs) {
+        recorded.copy(phase = TongueCalibrationPhase.entries[phase.ordinal + 1], elapsedMsInPhase = 0L)
+    } else {
+        recorded.copy(elapsedMsInPhase = nextElapsed)
     }
 }
 
-internal data class TongueCalibrationResult(val tongueOutReference: FloatArray, val tongueInReference: FloatArray)
-
-/** Résultat final -- non-null seulement une fois `DONE` et les deux moyennes disponibles. */
-internal fun TongueCalibrationRecordingState.result(): TongueCalibrationResult? {
-    if (phase != TongueCalibrationPhase.DONE) return null
-    val tongueOut = tongueOutAccumulator.average() ?: return null
-    val tongueIn = tongueInAccumulator.average() ?: return null
-    return TongueCalibrationResult(tongueOut, tongueIn)
-}
+/** Modèle appris -- non-null seulement une fois `DONE`, avec assez d'exemples dans les trois poses. */
+internal fun TongueCalibrationRecordingState.result(): TongueClassifier? =
+    if (phase != TongueCalibrationPhase.DONE) null else trainTongueClassifier(tongueOutSamples, tongueInSamples, mouthOpenSamples)

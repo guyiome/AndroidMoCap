@@ -15,19 +15,20 @@ Application Android native (Kotlin, Jetpack Compose), architecture en couches, u
 ```
 app/src/main/java/com/guyiome/androidmocap/
   MainActivity.kt      Permission caméra, point d'entrée Compose
-  capabilities/         Détection des capacités de l'appareil (ARCore, GPU, RAM, thermal)
+  capabilities/         Capacités de l'appareil (classe de performance, cœurs, RAM, thermal)
   tracking/             Sélection de palier, wrapper MediaPipe Face Landmarker, maths de rotation
   camera/                Pilotage CameraX (caméra frontale -> MPImage, pool de bitmaps)
   sensors/               Orientation du téléphone, icônes HUD, batterie
   network/               Envoi OSC/UDP (VMC), UDP (iFacialMocap), WebSocket (API Plugin VTube
                           Studio) + le registre de formules ARKit -> VBridger
   settings/              Persistance des réglages (DataStore)
+  logging/               Journal gardé sur l'appareil, partageable depuis les réglages
   ui/                    ViewModel + écrans Compose (HUD, réglages, overlay mesh)
 ```
 
-Stack : Kotlin, AGP 9.x, Jetpack Compose, CameraX, MediaPipe Tasks Vision (Face Landmarker),
-ARCore (Augmented Faces, palier `OPTIMAL` seulement), JavaOSC (protocole VMC), nv-websocket-client
-+ kotlinx.serialization (API Plugin VTube Studio), AndroidX DataStore (Preferences).
+Stack : Kotlin, AGP 9.x, Jetpack Compose, CameraX, MediaPipe Tasks Vision (Face Landmarker), JavaOSC
+(protocole VMC), nv-websocket-client + kotlinx.serialization (API Plugin VTube Studio), AndroidX
+DataStore (Preferences).
 
 `minSdk = 30` (Android 11), `compileSdk = targetSdk = 37` (imposé par les dépendances AndroidX
 récentes).
@@ -38,25 +39,36 @@ récentes).
 le démarrage, jamais débindé) fournit les frames à MediaPipe ; `Preview` (l'aperçu affiché) est
 ajouté/retiré indépendamment selon le mode économie d'énergie, sans jamais interrompre l'analyse.
 
-Par frame acceptée (après filtrage du débit cible, voir §3) : conversion en `Bitmap` via un pool
-réutilisé (évite une allocation par frame), rotation appliquée si nécessaire (matrice mise en cache,
-l'angle étant constant tant que l'app reste verrouillée portrait -- voir §7), puis passage à
-`FaceLandmarkerHelper.detectAsync` en mode `LIVE_STREAM`. Le bitmap est suivi par timestamp de
-frame (pas par référence d'objet, MediaPipe pouvant envelopper l'image en interne) et repris dans
-le pool via `releaseFrame()` une fois le résultat MediaPipe reçu pour ce timestamp précis.
+CameraX convertit chaque image en RGBA et la tourne dans le sens de l'affichage. Par frame acceptée
+(après filtrage du débit cible, voir §3) : copie dans un `Bitmap` d'un pool réutilisé (évite une
+allocation par frame ; par `copyImage()`, car les lignes livrées par CameraX peuvent être plus
+longues que l'image), puis passage à `FaceLandmarkerHelper.detectAsync`, qui y joint la direction du
+haut de l'image, lue sur le capteur d'orientation (voir §6).
+
+MediaPipe tourne en mode `VIDEO`, une image à la fois sur un thread dédié
+(`tracking/LatestFrameWorker.kt`, pur et testé en JVM) : pendant un calcul, seule la dernière image
+en attente est gardée. Le bitmap est suivi par timestamp de frame et repris dans le pool via
+`releaseFrame()` une seule fois, que son image ait été analysée ou écartée, même après une erreur.
+Le pool en dépend : il compte au plus trois bitmaps (un en cours d'analyse, un en attente, un qu'on
+remplit), et un bitmap jamais rendu serait une place perdue pour de bon.
 
 `FaceLandmarkerHelper` tente d'abord le délégué GPU si `TierConfig.preferGpuDelegate`, et retombe
-sur CPU en cas d'échec d'initialisation. Sortie par frame (`FaceTrackingResult`) : liste des
-blendshapes (`BlendshapeScore`), matrice/angles de rotation de tête, angles de regard par œil
-(calculés en fonction pure, `computeEyeGazeDegrees`, testable en JVM), et le mesh de 478 points
-(consommé aussi par la correction du clignement par EAR ci-dessous).
+sur CPU en cas d'échec d'initialisation. Les programmes GPU compilés sont gardés en cache d'un
+lancement à l'autre (`tracking/GpuKernelCache.kt`) : là où le pilote graphique le permet, le
+chargement du modèle passe de plusieurs secondes à une demi-seconde environ. MediaPipe refuse le GPU
+si le fichier de cache ne peut pas être écrit, d'où un second essai GPU sans cache avant le repli
+sur CPU. Sortie par frame (`FaceTrackingResult`) : liste des blendshapes (`BlendshapeScore`),
+matrice/angles de rotation de tête, angles de regard par œil (calculés en fonction pure,
+`computeEyeGazeDegrees`, testable en JVM), et le mesh de 478 points (consommé aussi par la
+correction du clignement par EAR ci-dessous).
 
 **Fiabilisation du clignement** : `tracking/EyeAspectRatio.kt` calcule un Eye Aspect Ratio
 géométrique par œil à partir du mesh. Le blendshape `eyeBlink` de MediaPipe fuit d'un œil vers
-l'autre (un clin d'œil délibéré remonte aussi le score de l'autre œil) -- `tracking/EyeBlinkCorrection.kt`
-atténue le score d'un œil quand son EAR indique qu'il est encore largement ouvert, appliqué dans
-`MainViewModel.handleTrackingResult()` avant tout envoi réseau ou affichage. `EyeOpennessSmoother`
-lisse la remontée de l'EAR (attaque instantanée, relâchement sur ~3s) pour ne pas confondre une
+l'autre (un clin d'œil délibéré remonte aussi le score de l'autre œil) --
+`tracking/EyeBlinkCorrection.kt` atténue le score d'un œil quand son EAR indique qu'il est encore
+largement ouvert, appliqué dans `MainViewModel.handleTrackingResult()` avant tout envoi réseau ou
+affichage. `OneEuroFilter` lisse l'ouverture tirée de l'EAR (coupure adaptative : une dérive lente
+est fortement lissée, un vrai clignement passe sans retard perceptible) pour ne pas confondre une
 dérive du suivi de landmarks pendant une fermeture tenue avec une vraie réouverture. La référence
 "fermé" (`AdaptiveEarFloor`) est auto-adaptative par œil plutôt qu'une constante fixe : un seuil
 mesuré face caméra ne tient pas à d'autres angles de prise de vue.
@@ -69,69 +81,38 @@ nouveau calibrage explicite. Logique pure et testée en JVM :
 
 ## 3. Sélection de palier (`TrackingTier`)
 
-`DeviceCapabilityDetector.detect()` établit une photo des capacités de l'appareil (support ARCore,
-classe de performance officielle Android si disponible, nombre de cœurs, RAM totale) au démarrage.
+`DeviceCapabilityDetector.detect()` établit une photo des capacités de l'appareil (classe de
+performance officielle Android si disponible, nombre de cœurs, RAM totale) au démarrage.
 `TrackingTierSelector` en déduit un palier :
 
-- **`COMPATIBLE`** -- appareils d'entrée de gamme, débit cible le plus bas, délégué CPU.
-- **`STANDARD`** -- profil intermédiaire.
-- **`OPTIMAL`** -- appareils haut de gamme avec support ARCore, débit le plus élevé, utilise la pose
-  de tête ARCore (`useArCorePose`), voir §4.
+- **`STANDARD`** -- appareils haut de gamme (classe de performance 31 ou plus ; si aucune n'est
+  déclarée, au moins 8 cœurs et 6 000 Mo de RAM), délégué GPU, débit cible de 30 fps.
+- **`COMPATIBLE`** -- tous les autres appareils, délégué CPU, débit cible de 20 fps. Environ 15 en
+  pratique : la caméra en livre 30 réguliers, et une frame sur deux est ignorée.
 
 Le débit cible (`targetFps`) par palier est appliqué dans `CameraController.processFrame()` : les
-frames en trop sont ignorées avant toute allocation/rotation, avant même d'atteindre MediaPipe.
+frames en trop sont ignorées avant toute allocation ou copie, avant même d'atteindre MediaPipe.
+`isFrameDue()` accepte une frame jusqu'à un quart d'intervalle en avance : une caméra qui tourne
+exactement au débit cible en livre certaines quelques millisecondes trop tôt, et les refuser ferait
+perdre jusqu'à la moitié du débit. À la caméra elle-même, l'app demande 30 fps quel que soit le
+palier, aussi réguliers qu'elle le permet (`steadyFrameRate()`) : par défaut, CameraX la laisse
+ralentir d'elle-même en lumière faible. Logique pure et testée en JVM : `tracking/FramePacing.kt`.
 
 `DeviceCapabilityDetector.isThermalThrottling()` (surveille `PowerManager.currentThermalStatus`) est
 sondée en continu pendant la capture (`MainViewModel.startThermalPolling()`, toutes les 5 secondes,
 actif entre `ON_START`/`ON_STOP`) : en cas de chauffe, le débit cible est réduit de moitié (plancher
-10 fps) via les mêmes points d'ajustement à chaud que le débit par palier ci-dessus
-(`CameraController`/`ArCoreHeadPoseTracker.setTargetFps`), et remonte automatiquement dès que la
-chauffe retombe. Volontairement limité au débit cible -- ni le délégué GPU/CPU ni la source caméra
-(ARCore/CameraX) ne changent à chaud, seul un changement de palier complet (jamais fait en cours de
-session) y toucherait. Logique pure et testée en JVM : `tracking/ThermalThrottle.kt`
-(`ThermalThrottleState.next()`).
+10 fps) via `CameraController.setTargetFps`, et remonte automatiquement dès que la chauffe retombe.
+Volontairement limité au débit cible -- le délégué GPU/CPU ne change jamais à chaud, seul un
+changement de palier complet (jamais fait en cours de session) y toucherait. Logique pure et testée
+en JVM : `tracking/ThermalThrottle.kt` (`ThermalThrottleState.next()`).
 
 À côté du sélecteur de palier manuel (`tierOverride`, diagnostic uniquement), un panneau de mocks de
-debug caché (`AdvancedSettingsScreen`, déverrouillé par tap multiple sur la ligne de version de l'app)
-permet de forcer trois comportements difficiles à déclencher naturellement sur un appareil donné :
-throttling thermique (en direct), ARCore indisponible et délégué GPU indisponible (ces deux derniers
-au prochain lancement, même contrainte que `tierOverride` -- voir §6).
+debug caché (`AdvancedSettingsScreen`, déverrouillé par tap multiple sur la ligne de version de
+l'app) permet de forcer deux comportements difficiles à déclencher naturellement sur un appareil
+donné : throttling thermique (en direct) et délégué GPU indisponible (au prochain lancement, même
+contrainte que `tierOverride` -- voir §5).
 
-## 4. Fusion ARCore (palier `OPTIMAL`)
-
-ARCore Augmented Faces gère lui-même l'accès caméra en interne et ne peut pas coexister avec
-`ImageAnalysis` de CameraX sur la même caméra frontale (un seul client Camera2 actif à la fois).
-Pour ce palier uniquement, `Session` (ARCore) pilote la caméra via `ArCoreHeadPoseTracker`, les
-frames sont récupérées via `Frame.acquireCameraImage()` (toujours en YUV_420_888 côté ARCore,
-aucune option RGBA) puis converties manuellement en `Bitmap` ARGB_8888 (`yuv420ToBitmap()`) avant
-`BitmapImageBuilder` -- pas `MediaImageBuilder` directement, qui exige du RGBA -- pour continuer à
-nourrir MediaPipe côté blendshapes ; la pose de tête utilise `AugmentedFace.centerPose` (récupérée
-via un callback dédié dans `MainViewModel`, thread GL) à la place de
-`facialTransformationMatrixes()`. Repli automatique et silencieux vers CameraX+`CameraController`
-(comme le palier `STANDARD`) si Augmented Faces s'avère indisponible à l'usage, décidé synchrone dès
-`MainViewModel.initializeTracking()`.
-
-**Fond caméra live** : le `GLSurfaceView` de ce palier affiche un quad plein écran texturé avec la
-texture OES qu'ARCore alimente déjà via `Session#setCameraTextureName`, comblant le manque d'aperçu
-live de ce palier par rapport à `PreviewView` sur CameraX -- le mesh overlay suit le même réglage
-(`faceMeshOverlayEnabled`) que CameraX (`ui/MeshOverlayVisibility.kt`), il n'est pas forcé sur ce
-palier. Masqué en mode économie d'énergie comme l'aperçu CameraX
-(`ArCoreHeadPoseTracker.setBackgroundRenderingEnabled`). Rotation du quad fixe, indépendante de la
-tenue physique du téléphone, exactement comme `cameraRotationDegrees` côté CPU ; latéralité
-volontairement non mirorée (comportement natif/anatomique, ce palier n'a pas de `PreviewView`
-équivalent à qui rester cohérent, contrairement au mesh qui reste mirroré pour CameraX).
-
-Classes dédiées : `ArCoreHeadPoseTracker`, `ArCoreFaceSelector` (sélection du visage principal si
-plusieurs détectés, fonction pure testée en JVM : `pickPrimary`). Le miroir n'est volontairement
-jamais appliqué à l'image envoyée à MediaPipe, seulement à l'affichage, même convention que
-`CameraController`.
-
-**Limitations connues** : `DeviceCapabilityDetector.detect()` lit
-`ArCoreApk.checkAvailability().isSupported` de façon synchrone au démarrage (détaillé dans le kdoc
-d'`ArCoreHeadPoseTracker.kt`) ; pas de pool de bitmaps pour le chemin ARCore (contrairement à
-`CameraController` côté CameraX).
-
-## 5. Protocoles réseau
+## 4. Protocoles réseau
 
 ### Permission d'accès au réseau local (Android 17+)
 
@@ -217,40 +198,54 @@ sécurité réseau d'Android (trafic non chiffré bloqué par défaut depuis l'A
 Les trois protocoles (VMC, iFacialMocap, VTube Studio) sont mutuellement exclusifs à l'exécution
 (un seul `ConnectionType` actif), choix persisté via `ConnectionSettingsStore`.
 
-## 6. Persistance des réglages
+## 5. Persistance des réglages
 
 `AppSettingsStore` et `ConnectionSettingsStore` (DataStore Preferences) : seuil de batterie faible,
 mode économie d'énergie (activation + délai), overlay du mesh, mode miroir, type de connexion et
 cible réseau (IP VMC, IP + jeton d'authentification VTube Studio + `vtsUseVBridgerTranslation`, voir
-§5), et -- optionnellement -- la sélection de blendshapes affichés sur l'écran principal. Cette
+§4), et -- optionnellement -- la sélection de blendshapes affichés sur l'écran principal. Cette
 dernière reste non persistée par défaut (remise à zéro à chaque lancement), mais un réglage dédié
 (`persistBlendshapeSelectionEnabled`) permet de la conserver d'une session à l'autre.
 
 `AppSettingsStore.blendshapeWeights` (une `floatPreferencesKey` par blendshape, défaut 1.0 pour
-toute entrée absente) est persisté mais **pas encore branché sur le pipeline de tracking** --
-préparation pour un futur ajustement de gain par blendshape, pas encore une fonctionnalité active.
-`resetBlendshapeWeights()` supprime les clés plutôt que de les réécrire, donc une entrée jamais
-réglée et une entrée juste réinitialisée sont indiscernables.
+toute entrée absente) contient le gain par blendshape réglé dans `BlendshapesScreen` (de 0,5 à 2).
+`applyBlendshapeWeights()` (`tracking/BlendshapeWeighting.kt`) l'applique juste après le mode miroir
+et borne le résultat entre 0 et 1 : le panneau affiché et les protocoles réseau partagent la même
+valeur pondérée. `resetBlendshapeWeights()` supprime les clés plutôt que de les réécrire, donc une
+entrée jamais réglée et une entrée juste réinitialisée sont indiscernables.
 
-Deux mocks de debug persistés (`debugForceArCoreUnavailable`, `debugForceGpuUnavailable` -- voir §3)
-suivent exactement le même patron que `tierOverride` : lus une seule fois au lancement, un
-changement ne s'applique qu'au redémarrage suivant. Le troisième mock (débit thermique) est
-volontairement absent de ce store -- bascule de session active en direct, pas un réglage de
-lancement.
+Le mock de debug persisté (`debugForceGpuUnavailable` -- voir §3) suit exactement le même patron que
+`tierOverride` : lu une seule fois au lancement, un changement ne s'applique qu'au redémarrage
+suivant. L'autre mock (throttling thermique) est volontairement absent de ce store -- bascule de
+session active en direct, pas un réglage de lancement. Un palier forcé enregistré sous le nom
+`OPTIMAL` par une ancienne version est relu comme `STANDARD`
+(`TrackingTierSelector.fromSavedName()`).
 
-## 7. Contraintes non-fonctionnelles
+## 6. Contraintes non-fonctionnelles
 
-**Portrait verrouillé** -- l'app est verrouillée en orientation portrait, ce qui permet de mettre
-en cache la matrice de rotation caméra pour toute la session (calculée une seule fois plutôt qu'à
-chaque frame). Limite connue : à partir d'Android 16 (API 36), les restrictions d'orientation
-déclarées par une app sont ignorées par défaut sur les écrans de largeur minimale ≥ 600dp
-(tablettes) ; Android 17 (API 37) supprime l'option de désactivation manifeste -- affecte la mise en
-page des réglages sur tablette récente, confirmé sans crash ni casse fonctionnelle sur une vraie
-tablette (15 août 2026), seulement pas encore adapté visuellement à l'orientation système. La
-rotation caméra fixe elle-même fonctionne correctement dans toutes les orientations physiques
-testées (portrait, paysage dans les deux sens). Un
-changement significatif de tenue physique en cours de session nécessite un nouveau calibrage
-explicite pour que la pose de tête reste cohérente.
+**Portrait verrouillé** -- l'app est verrouillée en orientation portrait, et CameraX tourne l'image
+analysée dans le sens de l'affichage. Limite connue : à partir d'Android 16 (API 36), les
+restrictions d'orientation déclarées par une app sont ignorées par défaut sur les écrans de largeur
+minimale ≥ 600dp (tablettes) ; Android 17 (API 37) supprime l'option de désactivation manifeste --
+affecte la mise en page des réglages sur tablette récente, confirmé sans crash ni casse
+fonctionnelle sur une vraie tablette (15 août 2026), mais pas encore adapté visuellement à
+l'orientation système.
+
+**Téléphone à l'horizontale** -- l'affichage restant en portrait, le visage est alors couché dans
+l'image, position dans laquelle MediaPipe le trouve mal. L'app indique donc à MediaPipe où est le
+haut de chaque image (`RotationMath.uprightQuarterTurns()`, transmis par `ImageProcessingOptions`),
+lu sur le capteur d'orientation (`DeviceOrientationTracker`), avec une bascule à 55° plutôt que 45°
+contre les allers-retours. Landmarks et pose de tête restent dans le repère de l'image reçue : rien
+ne change en aval. Limite restante : les blendshapes sont toujours calculés sur un visage couché, et
+un œil est alors lu plus fermé que l'autre.
+
+**Mouvement du téléphone** -- MediaPipe donne la pose de tête par rapport à la caméra. Le roulis du
+téléphone depuis le calibrage (tourné comme un volant) en est retranché
+(`RotationMath.composeCalibratedEuler()`), mais ni son inclinaison (d'avant en arrière) ni son
+pivotement (de gauche à droite) : la pose de MediaPipe n'en reflète que 30 à 50 %, et les retrancher
+en entier ferait pencher l'avatar à la place. Un changement significatif de l'un ou de l'autre en
+cours de session nécessite un nouveau calibrage explicite pour que la pose de tête reste cohérente,
+de même qu'un affichage qui tourne avec l'appareil (tablette, écran partagé).
 
 **Budget batterie/chauffe** -- préoccupation centrale de plusieurs choix d'implémentation : pool de
 bitmaps, throttling du débit par palier, mode économie d'énergie qui coupe l'aperçu affiché sans
@@ -259,12 +254,16 @@ non -- coût jugé négligeable, MediaPipe calculant ces points en interne de to
 fonctionnalité ajoutée (notamment les cascades de détection expérimentales) est évaluée à cette
 aune, avec un avertissement utilisateur si l'appareil montre des signes de throttling.
 
-**Cycle de vie** -- capteurs (orientation, batterie) et initialisation du tracking alignés sur le
-cycle de vie réel de l'Activity (`ON_START`/`ON_STOP`), pas seulement sur la composition Compose,
-pour éviter une écoute inutile quand l'app passe en arrière-plan sans être détruite.
+**Cycle de vie** -- capteurs (orientation, batterie) et sondage thermique alignés sur le cycle de
+vie réel de l'Activity (`ON_START`/`ON_STOP`), pas seulement sur la composition Compose, pour éviter
+une écoute inutile quand l'app passe en arrière-plan sans être détruite. Le chargement du pipeline
+de tracking (palier, modèles MediaPipe) n'y est pas lié : il n'a lieu qu'une fois, dans
+`viewModelScope` et hors du thread principal pour ses étapes bloquantes, et survit à une recréation
+de l'Activity (langue, thème sombre, multi-fenêtre). `rebindTrackingPipeline()` ne rattache alors à
+la nouvelle Activity que la caméra, le capteur d'orientation et le sondage thermique.
 
 **Découplage état chaud / état froid** -- `MainUiState` (réglages, connexion, calibration -- change
-rarement) est séparé du flux `trackingFrame` (blendshapes, latence, détection -- change à 20-60 Hz)
+rarement) est séparé du flux `trackingFrame` (blendshapes, latence, détection -- change à 15-30 Hz)
 pour limiter la recomposition Compose aux seuls composants qui ont réellement besoin des mises à
 jour par frame.
 
@@ -280,9 +279,11 @@ sous-catégorie reste composé en dessous de l'écran actif (booléens dans `Mai
 démonté) plutôt que de le remplacer, pour que le retour révèle l'écran du dessous sans le
 reconstruire. La racine plein écran de chaque écran superposé consomme les événements tactiles via
 `Modifier.blockClicksBehind()` (`ui/ClickBlocking.kt`) -- sans ça, un tap sur une zone vide d'un
-sous-écran retombait sur l'écran empilé en dessous.
+sous-écran retombait sur l'écran empilé en dessous. Une exception : l'écran de calibration de la
+langue tirée laisse voir l'image de la caméra, donc le HUD et les écrans du dessous sont retirés
+tant qu'il est ouvert.
 
-## 8. Dépendances externes et limites connues
+## 7. Dépendances externes et limites connues
 
 **Télémétrie MediaPipe, neutralisée** -- `com.google.mediapipe:tasks-vision` tire
 `com.google.android.datatransport`, qui enregistre un backend « cct » (Google Cloud Client
@@ -297,22 +298,31 @@ revérifier à chaque bump en cherchant `CctTransportBackend` dans le logcat -- 
 apparaître.
 
 **MediaPipe Face Landmarker** -- modèle `.task` téléchargé manuellement (non versionné, trop
-volumineux), mode `LIVE_STREAM`, sortie de 52 blendshapes ARKit. Limitation structurelle du modèle :
+volumineux), mode `VIDEO`, sortie de 52 blendshapes ARKit. Limitation structurelle du modèle :
 `tongueOut` n'est jamais restitué de façon fiable (la langue n'existe pas dans la topologie du mesh
 de landmarks, qui ne modélise que la surface visible du visage) ; `cheekPuff` est également peu
 fiable en pratique mais pour une raison différente (déformation de surface bien présente dans le
-mesh, manque de couverture du modèle plutôt qu'impossibilité structurelle). `tongueOut` a une
-mitigation applicative construite en dehors du mesh : une porte grossière sur le blendshape
-`jawOpen` existant, suivie d'une classification par similarité cosinus contre une calibration
-personnelle par embedding (`ImageEmbedder` MediaPipe, écran de calibration à faire une fois par
-utilisateur) -- une heuristique de recadrage/couleur pixel existe aussi dans le pipeline
-(`tracking/MouthColorAnalysis.kt`, `LipLandmarks.kt`) mais reste purement diagnostique, elle ne
-conditionne plus la classification. Envoyée aux protocoles réseau une fois calibrée, avec un
-anti-rebond exigeant plusieurs classifications consécutives avant confirmation, et un risque
-résiduel de faux positif isolé assumé ; `cheekPuff` n'a pas de mitigation.
+mesh, manque de couverture du modèle plutôt qu'impossibilité structurelle), et n'a pas de
+mitigation.
 
-**ARCore** -- utilisé uniquement pour Augmented Faces au palier `OPTIMAL` (voir §4), pas pour un
-usage de réalité augmentée classique.
+**Détection de la langue tirée** -- mitigation applicative pour `tongueOut`, construite en dehors du
+mesh : une porte grossière sur le blendshape `jawOpen` existant, suivie de la classification d'une
+image de la bouche. Cette image, un carré aligné sur le visage, est découpée et redressée
+(`tracking/LipLandmarks.kt`, `MouthCropBitmap.kt`), décrite par l'`ImageEmbedder` de MediaPipe
+(second modèle, `image_embedder.tflite`, lui aussi téléchargé manuellement, chargé seulement si la
+détection est activée), puis notée par un petit modèle linéaire (régression ridge,
+`TongueEmbeddingClassifier.kt`). Ce modèle est appris sur une calibration personnelle en trois
+poses : langue dehors, langue rentrée, bouche grande ouverte langue rentrée. La calibration est à
+refaire si le téléphone a bougé, car le score se décale avec la position de la caméra ; celles
+enregistrées par d'anciennes versions sont ignorées (`TongueCalibrationStore`). Une heuristique de
+couleur (`tracking/MouthColorAnalysis.kt`) existe aussi dans le pipeline mais reste purement
+diagnostique.
+
+`tongueOut` est envoyé aux protocoles réseau une fois la calibration faite, avec un anti-rebond :
+deux classifications consécutives pour le confirmer, et un relâchement quand une classification
+donne clairement la langue rentrée, quand la bouche se ferme, ou après une seconde environ sans
+nouvelle confirmation. La valeur envoyée ne retombe que 0,3 s plus tard
+(`tracking/TongueOutDisplaySmoothing.kt`). Le risque résiduel de faux positif isolé est assumé.
 
 **JavaOSC** -- implémentation du protocole OSC utilisé pour VMC.
 
@@ -327,46 +337,56 @@ dernier n'est qu'un stub sous le runner de tests JVM de ce projet (pas de Robole
 casserait la convention "fonctions pures testables en JVM" suivie partout ailleurs.
 
 **androidx.appcompat** -- requis uniquement pour `AppCompatActivity`/`AppCompatDelegate`, le
-sélecteur de langue en-app (voir §12) ; le reste de l'UI (Compose/Material3) ne s'appuie sur aucun
+sélecteur de langue en-app (voir §11) ; le reste de l'UI (Compose/Material3) ne s'appuie sur aucun
 composant de support classique.
 
-## 9. Tests
+## 8. Tests
 
 Suite de tests unitaires JVM pur (`app/src/test/`, aucune dépendance Android/Robolectric),
 `./gradlew testDebugUnitTest`. Philosophie : extraire en fonctions pures et testables tout calcul
 qui ne dépend pas directement du framework Android/MediaPipe/CameraX -- exemples : `RotationMath`
-(conversions matrice/quaternion/Euler), `computeEyeGazeDegrees`, `CameraController.rotatedDimensions`,
-`ArCoreFaceSelector.pickPrimary`, `VBridgerFormulas` (le registre de formules ARKit -> VBridger, §5).
-Détail fonction par fonction, avec les raisons explicites de ce qui n'est volontairement pas couvert,
-dans `AndroidMoCap_unit_tests_FR.md`.
+(conversions matrice/Euler, roulis du téléphone, direction du haut de l'image),
+`computeEyeGazeDegrees`, `isFrameDue` et `steadyFrameRate` (§3), `LatestFrameWorker` (§2),
+`trainTongueClassifier` (§7), `VBridgerFormulas` (le registre de formules ARKit -> VBridger, §4).
+Détail fonction par fonction, avec les raisons explicites de ce qui n'est volontairement pas
+couvert, dans `AndroidMoCap_unit_tests_FR.md`.
 
-## 10. Build et distribution
+## 9. Build et distribution
 
 Signature release lue depuis des variables d'environnement (jamais commitées), workflow GitHub
-Actions (`.github/workflows/release.yml`) déclenché par un tag `vX.Y.Z` : build, téléchargement du
-modèle MediaPipe, signature, publication d'une Release GitHub avec l'APK en pièce jointe. Pas de
-Play Store. `isMinifyEnabled = true` en configuration release (R8 activé) : shrinking + renommage
-actifs, `-dontoptimize` conservé délibérément (voir `proguard-rules.pro`) -- l'optimiseur R8 perturbe
-la détection d'appelant de Guava Flogger (dépendance transitive de MediaPipe), source d'un crash au
-lancement sans cette option. Sans variables d'environnement de signature release, `assembleRelease`
-retombe sur la signature debug -- seulement pour permettre de tester un build release minifié en
-local (`adb install`), le workflow de publication a toujours les vraies variables.
+Actions (`.github/workflows/release.yml`) déclenché par un tag `vX.Y.Z` : téléchargement des deux
+modèles MediaPipe, build, signature, publication d'une Release GitHub avec l'APK en pièce jointe.
+Pas de Play Store. `isMinifyEnabled = true` en configuration release (R8 activé) :
+shrinking + renommage actifs, `-dontoptimize` conservé délibérément (voir `proguard-rules.pro`) --
+l'optimiseur R8 perturbe la détection d'appelant de Guava Flogger (dépendance transitive de
+MediaPipe), source d'un crash au lancement sans cette option. Sans variables d'environnement de
+signature release, `assembleRelease` retombe sur la signature debug -- seulement pour permettre de
+tester un build release minifié en local (`adb install`), le workflow de publication a toujours les
+vraies variables.
 
 Second workflow (`.github/workflows/ci.yml`) déclenché sur chaque pull request et chaque push sur
-`main` : build debug (non signé, aucun secret nécessaire) + tests unitaires, pour donner un signal
-objectif avant toute décision de merge -- notamment sur les PR Dependabot.
+`main` : build debug (non signé, aucun secret nécessaire) + tests unitaires + lint, pour donner un
+signal objectif avant toute décision de merge -- notamment sur les PR Dependabot. Un troisième
+(`codeql.yml`) lance une analyse de sécurité statique sur les mêmes événements, et une fois par
+semaine.
+
+Vérification de mise à jour semi-automatique : au lancement, une fois toutes les 24 heures au plus
+(un échec est retenté au lancement suivant), `network/UpdateChecker.kt` demande à l'API GitHub la
+dernière Release (prereleases exclues). Si elle est plus récente que la version installée, une icône
+du HUD ouvre sa page ; l'app ne télécharge ni n'installe rien d'elle-même.
 
 Licence : PolyForm Shield 1.0.0 (voir `../LICENSE`), CLA en place pour les contributions externes
 (`CLA_FR.md`, `CONTRIBUTING_FR.md`).
 
-## 11. Dette technique et limites connues
+## 10. Dette technique et limites connues
 
 Les limitations connues sont documentées directement dans la section concernée plutôt que dans une
-liste séparée : vérification de mise à jour semi-automatique non implémentée (§10), comportement non
-défini sur grand écran/tablette (§7), pas de pool de bitmaps pour le chemin ARCore (§4), traductions
-FR/EN pas encore validées par un locuteur natif (§12).
+liste séparée : palier `COMPATIBLE` en dessous de son débit cible (§3), comportement non défini sur
+grand écran/tablette (§6), un œil lu plus fermé que l'autre téléphone à l'horizontale (§6),
+inclinaison et pivotement du téléphone non compensés (§6), calibration de la langue tirée à refaire
+si le téléphone bouge (§7), traductions FR/EN pas encore validées par un locuteur natif (§11).
 
-## 12. Localisation
+## 11. Localisation
 
 Texte utilisateur externalisé en ressources : `res/values/strings.xml` contient l'anglais et sert de
 repli par défaut (toute langue système sans dossier dédié, y compris ni français ni anglais, retombe

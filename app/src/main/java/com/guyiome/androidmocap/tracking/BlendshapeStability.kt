@@ -14,7 +14,7 @@ internal const val UNKNOWN_BLENDSHAPE_VARIANCE = Float.MAX_VALUE
  * (l'ordre/la composition de la liste MediaPipe n'est pas garanti stable d'une frame à l'autre --
  * voir [BlendshapeCatalog]). Métrique volontairement simple (pas d'écart-type/variance statistique
  * au sens strict) : il suffit de distinguer "visage qui
- * bouge" de "visage immobile", une moyenne de deltas suffit et reste bon marché à calculer à 60 fps.
+ * bouge" de "visage immobile", une moyenne de deltas suffit et reste bon marché à calculer à 30 fps.
  */
 internal fun meanAbsoluteBlendshapeDelta(
     previous: List<BlendshapeScore>,

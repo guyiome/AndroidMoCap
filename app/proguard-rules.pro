@@ -33,13 +33,9 @@
 # Classes protobuf optionnelles (profiling de graphe, templates de graphe) référencées par le code
 # interne de MediaPipe mais absentes de l'artefact tasks-vision utilisé ici (pas de la supposition :
 # généré par R8 lui-même dans missing_rules.txt lors du premier build minifié, 9 août 2026) --
-# jamais atteintes dans l'usage de ce projet (FaceLandmarker en LIVE_STREAM, pas de profiling).
+# jamais atteintes dans l'usage de ce projet (FaceLandmarker, pas de profiling).
 -dontwarn com.google.mediapipe.proto.CalculatorProfileProto$CalculatorProfile
 -dontwarn com.google.mediapipe.proto.GraphTemplateProto$CalculatorGraphTemplate
-
-# --- ARCore (Augmented Faces, palier OPTIMAL) ---
-# Même famille de risque (JNI natif), recommandation standard de la doc officielle ARCore pour R8.
--keep class com.google.ar.core.** { *; }
 
 # --- javaosc-core (protocole VMC) ---
 # Bibliothèque déjà responsable d'un crash réel sur ce projet à cause d'un appel réflexif fragile

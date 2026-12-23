@@ -1,79 +1,127 @@
 package com.guyiome.androidmocap.tracking
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlin.random.Random
 
-/** Couvre [cosineSimilarity] et [classifyTongueState] -- purs, testables en JVM. */
+/** Couvre [trainTongueClassifier], [TongueClassifier.score] et [classifyTongueScore] -- purs, JVM. */
 class TongueEmbeddingClassifierTest {
 
     private val delta = 0.001f
+    private val dimension = 256
+
+    /**
+     * Embeddings artificiels qui reproduisent ce qui a été mesuré sur device : l'ouverture de la bouche
+     * domine largement, la langue laisse une trace bien plus faible, le tout noyé dans du bruit.
+     */
+    private inner class FakeMouth(seed: Int) {
+        private val random = Random(seed)
+        private val common = direction()
+        private val openness = direction()
+        private val tongue = direction()
+
+        private fun direction() = FloatArray(dimension) { random.nextFloat() - 0.5f }
+
+        fun embedding(open: Float, tongueOut: Boolean): FloatArray = FloatArray(dimension) { i ->
+            3f * common[i] + 2f * open * openness[i] + (if (tongueOut) 0.6f * tongue[i] else 0f) + 0.3f * (random.nextFloat() - 0.5f)
+        }
+
+        fun samples(count: Int, open: ClosedFloatingPointRange<Float>, tongueOut: Boolean): List<FloatArray> = List(count) {
+            embedding(open.start + (open.endInclusive - open.start) * random.nextFloat(), tongueOut)
+        }
+    }
+
+    private fun train(mouth: FakeMouth) = trainTongueClassifier(
+        tongueOut = mouth.samples(150, 0.3f..0.8f, tongueOut = true),
+        tongueIn = mouth.samples(150, 0f..0.3f, tongueOut = false),
+        mouthOpen = mouth.samples(150, 0.5f..1f, tongueOut = false),
+    )
+
+    private fun TongueClassifier.classify(embedding: FloatArray) = classifyTongueScore(score(embedding))
 
     @Test
-    fun `cosineSimilarity vecteurs identiques donne 1`() {
-        val v = floatArrayOf(1f, 2f, 3f)
-        assertEquals(1f, cosineSimilarity(v, v), delta)
+    fun `bouche tres ouverte sans langue n'est pas prise pour une langue -- non-regression`() {
+        repeat(5) { seed ->
+            val mouth = FakeMouth(seed)
+            val classifier = train(mouth)
+            assertNotNull(classifier)
+            mouth.samples(40, 0.8f..1.1f, tongueOut = false).forEach {
+                assertEquals(TongueEmbeddingClassification.TONGUE_IN, classifier!!.classify(it))
+            }
+        }
     }
 
     @Test
-    fun `cosineSimilarity vecteurs orthogonaux donne 0`() {
-        assertEquals(0f, cosineSimilarity(floatArrayOf(1f, 0f), floatArrayOf(0f, 1f)), delta)
+    fun `langue dehors est reconnue bouche peu ou tres ouverte`() {
+        repeat(5) { seed ->
+            val mouth = FakeMouth(seed)
+            val classifier = train(mouth)!!
+            mouth.samples(40, 0.2f..0.9f, tongueOut = true).forEach {
+                assertEquals(TongueEmbeddingClassification.TONGUE_OUT, classifier.classify(it))
+            }
+        }
     }
 
     @Test
-    fun `cosineSimilarity vecteurs opposes donne -1`() {
-        assertEquals(-1f, cosineSimilarity(floatArrayOf(1f, 0f), floatArrayOf(-1f, 0f)), delta)
+    fun `une phase plus fournie ne pese pas plus -- la repeter donne exactement le meme modele`() {
+        val mouth = FakeMouth(1)
+        val out = mouth.samples(20, 0.3f..0.8f, tongueOut = true)
+        val inside = mouth.samples(20, 0f..0.3f, tongueOut = false)
+        val open = mouth.samples(20, 0.5f..1f, tongueOut = false)
+        val once = trainTongueClassifier(out, inside, open)!!
+        val repeated = trainTongueClassifier(out, inside + inside + inside, open)!!
+        assertArrayEquals(once.weights, repeated.weights, 1e-6f)
+        assertEquals(once.bias, repeated.bias, 1e-5f)
+    }
+
+    /** Juste assez d'exemples par phase, assez différents pour apprendre quelque chose. */
+    private fun enough(value: Float) = List(MIN_TRAINING_SAMPLES_PER_PHASE) { floatArrayOf(value, it.toFloat()) }
+
+    @Test
+    fun `trainTongueClassifier refuse une phase trop peu fournie, quelle qu'elle soit`() {
+        val full = enough(1f)
+        val short = full.drop(1)
+        assertNotNull(trainTongueClassifier(full, enough(0f), enough(0f)))
+        assertNull(trainTongueClassifier(short, full, full))
+        assertNull(trainTongueClassifier(full, short, full))
+        assertNull(trainTongueClassifier(full, full, short))
+        assertNull(trainTongueClassifier(full, full, emptyList()))
     }
 
     @Test
-    fun `cosineSimilarity vecteur nul donne 0 sans planter`() {
-        assertEquals(0f, cosineSimilarity(floatArrayOf(0f, 0f), floatArrayOf(1f, 2f)), delta)
+    fun `trainTongueClassifier refuse des tailles differentes`() {
+        assertNull(trainTongueClassifier(enough(1f), enough(0f), enough(0f).drop(1) + floatArrayOf(1f, 2f, 3f)))
     }
 
     @Test
-    fun `cosineSimilarity tailles differentes donne 0`() {
-        assertEquals(0f, cosineSimilarity(floatArrayOf(1f, 2f), floatArrayOf(1f, 2f, 3f)), delta)
+    fun `trainTongueClassifier refuse une valeur non finie plutot que de la repandre dans le modele`() {
+        for (broken in listOf(Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertNull(trainTongueClassifier(enough(1f), enough(0f), enough(0f).drop(1) + floatArrayOf(broken, 0f)))
+        }
     }
 
     @Test
-    fun `classifyTongueState prend la reference la plus proche`() {
-        // live proche de tongueOutRef=[1,0] : simOut ~0.9939, simIn ~0.1104, ecart ~0.88 >> marge
-        val result = classifyTongueState(
-            liveEmbedding = floatArrayOf(0.9f, 0.1f),
-            tongueOutReference = floatArrayOf(1f, 0f),
-            tongueInReference = floatArrayOf(0f, 1f),
-        )
-        assertEquals(TongueEmbeddingClassification.TONGUE_OUT, result)
+    fun `trainTongueClassifier renvoie null si tous les exemples sont identiques`() {
+        val same = List(MIN_TRAINING_SAMPLES_PER_PHASE) { floatArrayOf(0.5f, 0.25f) }
+        assertNull(trainTongueClassifier(same, same, same))
     }
 
     @Test
-    fun `classifyTongueState UNDECIDED si une reference est vide`() {
-        val result = classifyTongueState(
-            liveEmbedding = floatArrayOf(1f, 0f),
-            tongueOutReference = FloatArray(0),
-            tongueInReference = floatArrayOf(0f, 1f),
-        )
-        assertEquals(TongueEmbeddingClassification.UNDECIDED, result)
+    fun `score applique poids et biais, null si la taille ne correspond pas`() {
+        val classifier = TongueClassifier(floatArrayOf(2f, -1f), bias = 0.5f)
+        assertEquals(2f * 3f - 4f + 0.5f, classifier.score(floatArrayOf(3f, 4f))!!, delta)
+        assertNull(classifier.score(floatArrayOf(1f)))
     }
 
     @Test
-    fun `classifyTongueState UNDECIDED si l'ecart est sous la marge`() {
-        // live=[1,1] equidistant de [1,0] et [0,1] -> simOut == simIn -> ecart 0
-        val result = classifyTongueState(
-            liveEmbedding = floatArrayOf(1f, 1f),
-            tongueOutReference = floatArrayOf(1f, 0f),
-            tongueInReference = floatArrayOf(0f, 1f),
-        )
-        assertEquals(TongueEmbeddingClassification.UNDECIDED, result)
-    }
-
-    @Test
-    fun `classifyTongueState UNDECIDED pile a la marge (egalite stricte)`() {
-        val result = classifyTongueState(
-            liveEmbedding = floatArrayOf(1f, 1f),
-            tongueOutReference = floatArrayOf(1f, 0f),
-            tongueInReference = floatArrayOf(0f, 1f),
-            margin = 0f,
-        )
-        assertEquals(TongueEmbeddingClassification.UNDECIDED, result)
+    fun `classifyTongueScore ne tranche qu'au-dela de la marge, et jamais sans score`() {
+        assertEquals(TongueEmbeddingClassification.TONGUE_OUT, classifyTongueScore(0.31f, margin = 0.3f))
+        assertEquals(TongueEmbeddingClassification.TONGUE_IN, classifyTongueScore(-0.31f, margin = 0.3f))
+        assertEquals(TongueEmbeddingClassification.UNDECIDED, classifyTongueScore(0.3f, margin = 0.3f))
+        assertEquals(TongueEmbeddingClassification.UNDECIDED, classifyTongueScore(-0.3f, margin = 0.3f))
+        assertEquals(TongueEmbeddingClassification.UNDECIDED, classifyTongueScore(null))
     }
 }

@@ -37,7 +37,7 @@ fun getLocalIpAddress(): String? = try {
  * contraire au comportement Linux "standard" habituellement documenté, mais reproductible ici.
  *
  * Sonde volontairement **découplée du chemin d'envoi** (qui tourne à la cadence de frame, jusqu'à
- * 60 Hz) pour ne pas lui ajouter de latence : thread dédié, `receive()` à timeout court une fois
+ * 30 Hz) pour ne pas lui ajouter de latence : thread dédié, `receive()` à timeout court une fois
  * par seconde, suffisant pour un signal de perte de connexion (pas un besoin temps réel). Ne
  * garantit toujours pas une détection à 100% -- reste dépendant de la délivrance effective du
  * paquet ICMP par le réseau (un routeur/pare-feu qui le filtre entièrement resterait un angle

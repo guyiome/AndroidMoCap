@@ -84,6 +84,16 @@ fun ExperimentalFeaturesScreen(
                 Switch(checked = uiState.tongueOutDetectionEnabled, onCheckedChange = onSetTongueOutDetectionEnabled)
             }
             if (uiState.tongueOutDetectionEnabled) {
+                // Activée mais pas calibrée (jamais, ou calibration d'une ancienne version écartée) :
+                // sans ce message, la langue ne bouge plus et rien ne dit pourquoi.
+                if (!uiState.tongueReferencesCalibrated) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.experimental_tongue_not_calibrated),
+                        color = Color(0xFFFFB74D),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = onOpenTongueCalibration, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.experimental_tongue_calibration_button))

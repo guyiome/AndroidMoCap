@@ -41,7 +41,9 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.guyiome.androidmocap.R
+import com.guyiome.androidmocap.tracking.TongueCalibrationOutcome
 import com.guyiome.androidmocap.tracking.TongueCalibrationPhase
+import com.guyiome.androidmocap.tracking.isPreparation
 import kotlinx.coroutines.delay
 
 /** Délai d'affichage de la confirmation "Calibré ✓" avant fermeture automatique -- fermer
@@ -49,9 +51,9 @@ import kotlinx.coroutines.delay
 private const val CALIBRATION_DONE_DISPLAY_MS = 1500L
 
 /**
- * Calibration personnelle de l'étage 3 : deux enregistrements de quelques secondes ("langue
- * dehors" puis "langue rentrée") qui produisent les deux vecteurs de référence utilisés par
- * [com.guyiome.androidmocap.tracking.classifyTongueState]. Même esprit UX que la calibration de
+ * Calibration personnelle de l'étage 3 : trois enregistrements de quelques secondes ("langue
+ * dehors", "langue rentrée" puis "bouche grande ouverte") dont
+ * [com.guyiome.androidmocap.tracking.trainTongueClassifier] tire un modèle. Même esprit UX que la calibration de
  * pose neutre (`MainHud`, `calibrationCountdownSeconds`) -- compte à rebours puis capture -- mais
  * étendu à un enregistrement multi-secondes accumulé plutôt qu'un instantané unique, voir
  * `TongueCalibrationRecordingState.kt`.
@@ -133,6 +135,7 @@ private fun RotatedBox(
 fun TongueCalibrationScreen(
     phase: TongueCalibrationPhase,
     secondsRemaining: Int?,
+    outcome: TongueCalibrationOutcome?,
     isCalibrated: Boolean,
     recordingDurationMs: Long,
     classificationMargin: Float,
@@ -148,18 +151,6 @@ fun TongueCalibrationScreen(
     // DebugPanelUnlock.kt) : le geste (7 taps sur le titre) ne coûte que quelques secondes à refaire.
     var debugUnlock by remember { mutableStateOf(DebugPanelUnlockState()) }
 
-    // Fermeture automatique une fois la calibration réellement terminée : la machine à état
-    // (TongueCalibrationRecordingState) traite DONE et retombe sur IDLE dans le même tick côté
-    // MainViewModel, donc cet écran n'observe jamais DONE tel quel -- seule la transition
-    // RECORDING_TONGUE_IN -> IDLE, combinée à isCalibrated déjà vrai, signale une fin réelle plutôt
-    // qu'un simple retour à l'écran de menu. Limite connue et assumée (refonte cosmétique
-    // uniquement, pas de nouveau signal côté ViewModel) : annuler précisément pendant cette
-    // dernière phase, alors qu'une calibration antérieure existait déjà, déclenche aussi cette
-    // fermeture -- rare, sans conséquence fonctionnelle.
-    //
-    // Fermeture immédiate jugée trop brutale (retour utilisateur) : justFinished affiche une
-    // confirmation "Calibré ✓" (sans bouton, écran figé) pendant CALIBRATION_DONE_DISPLAY_MS avant
-    // d'appeler onClose().
     // Palier de rotation + ancrages dérivés -- voir kdoc de la fonction pour le raisonnement complet
     // (pourquoi un ancrage différent par palier, pas juste une rotation de contenu).
     val rotationBucket = snapToRotationBucket(iconRotationDegrees.toInt())
@@ -182,18 +173,16 @@ fun TongueCalibrationScreen(
         else -> Alignment.BottomCenter
     }
 
-    var previousPhase by remember { mutableStateOf(phase) }
-    var justFinished by remember { mutableStateOf(false) }
-    LaunchedEffect(phase) {
-        if (previousPhase == TongueCalibrationPhase.RECORDING_TONGUE_IN &&
-            phase == TongueCalibrationPhase.IDLE &&
-            isCalibrated
-        ) {
-            justFinished = true
+    // Fermeture automatique sur une calibration réussie. Immédiate, elle était trop brutale (retour
+    // utilisateur) : "Calibré ✓" reste affiché, sans bouton, pendant CALIBRATION_DONE_DISPLAY_MS. Une
+    // calibration ratée, elle, laisse l'écran ouvert pour recommencer. L'issue vient du ViewModel, jamais
+    // d'isCalibrated : celui-ci reste vrai grâce à l'ancienne calibration quand la nouvelle échoue.
+    val justFinished = outcome == TongueCalibrationOutcome.SAVED
+    LaunchedEffect(outcome) {
+        if (outcome == TongueCalibrationOutcome.SAVED) {
             delay(CALIBRATION_DONE_DISPLAY_MS)
             onClose()
         }
-        previousPhase = phase
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -262,12 +251,13 @@ fun TongueCalibrationScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                if (isCalibrated) {
-                                    stringResource(R.string.tongue_calibration_status_calibrated)
-                                } else {
-                                    stringResource(R.string.tongue_calibration_status_never)
+                                when {
+                                    outcome == TongueCalibrationOutcome.FAILED -> stringResource(R.string.tongue_calibration_status_failed)
+                                    outcome == TongueCalibrationOutcome.UNAVAILABLE -> stringResource(R.string.error_tongue_embedder_init_failed)
+                                    isCalibrated -> stringResource(R.string.tongue_calibration_status_calibrated)
+                                    else -> stringResource(R.string.tongue_calibration_status_never)
                                 },
-                                color = Color.White,
+                                color = if (outcome != null) Color(0xFFFFB74D) else Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
@@ -277,6 +267,8 @@ fun TongueCalibrationScreen(
                                 TongueCalibrationPhase.RECORDING_TONGUE_OUT -> stringResource(R.string.tongue_calibration_status_recording_out)
                                 TongueCalibrationPhase.PREPARE_TONGUE_IN -> stringResource(R.string.tongue_calibration_status_prepare_in)
                                 TongueCalibrationPhase.RECORDING_TONGUE_IN -> stringResource(R.string.tongue_calibration_status_recording_in)
+                                TongueCalibrationPhase.PREPARE_MOUTH_OPEN -> stringResource(R.string.tongue_calibration_status_prepare_open)
+                                TongueCalibrationPhase.RECORDING_MOUTH_OPEN -> stringResource(R.string.tongue_calibration_status_recording_open)
                                 // IDLE/DONE exclus par la condition du when englobant -- smart-cast,
                                 // when exhaustif sans eux, pas de else nécessaire.
                             }
@@ -294,8 +286,7 @@ fun TongueCalibrationScreen(
                     // l'utilisateur. Masqué pendant justFinished (secondsRemaining est déjà null à ce
                     // stade de toute façon).
                     if (secondsRemaining != null && !justFinished) {
-                        val isPreparePhase = phase == TongueCalibrationPhase.PREPARE_TONGUE_OUT ||
-                            phase == TongueCalibrationPhase.PREPARE_TONGUE_IN
+                        val isPreparePhase = phase.isPreparation
                         Spacer(Modifier.height(if (isPreparePhase) 8.dp else 4.dp))
                         Text(
                             "${secondsRemaining}s",
@@ -343,8 +334,7 @@ fun TongueCalibrationScreen(
                                 )
 
                                 // Unité de base, pas la durée réelle d'une phase (chaque phase la
-                                // multiplie par son propre facteur -- voir
-                                // TONGUE_OUT_RECORDING_MULTIPLIER/TONGUE_IN_RECORDING_MULTIPLIER) --
+                                // multiplie, voir CALIBRATION_RECORDING_MULTIPLIER) --
                                 // pas de rebuild pour retenter un réglage.
                                 Spacer(Modifier.height(8.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -364,7 +354,7 @@ fun TongueCalibrationScreen(
                                 }
 
                                 // Marge de classification (voir
-                                // TongueEmbeddingClassifier.classifyTongueState).
+                                // TongueEmbeddingClassifier.classifyTongueScore).
                                 Spacer(Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
@@ -373,12 +363,12 @@ fun TongueCalibrationScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    TextButton(onClick = { onSetClassificationMargin((classificationMargin - 0.01f).coerceAtLeast(0f)) }) {
-                                        Text("-0.01")
+                                    TextButton(onClick = { onSetClassificationMargin((classificationMargin - 0.05f).coerceAtLeast(0f)) }) {
+                                        Text("-0.05")
                                     }
                                     Spacer(Modifier.width(4.dp))
-                                    TextButton(onClick = { onSetClassificationMargin(classificationMargin + 0.01f) }) {
-                                        Text("+0.01")
+                                    TextButton(onClick = { onSetClassificationMargin(classificationMargin + 0.05f) }) {
+                                        Text("+0.05")
                                     }
                                 }
 
@@ -407,7 +397,9 @@ fun TongueCalibrationScreen(
                             TongueCalibrationPhase.PREPARE_TONGUE_OUT,
                             TongueCalibrationPhase.RECORDING_TONGUE_OUT,
                             TongueCalibrationPhase.PREPARE_TONGUE_IN,
-                            TongueCalibrationPhase.RECORDING_TONGUE_IN -> {
+                            TongueCalibrationPhase.RECORDING_TONGUE_IN,
+                            TongueCalibrationPhase.PREPARE_MOUTH_OPEN,
+                            TongueCalibrationPhase.RECORDING_MOUTH_OPEN -> {
                                 OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
                                     Text(stringResource(R.string.tongue_calibration_button_cancel))
                                 }

@@ -23,7 +23,7 @@ import java.io.File
  * Le fichier est réécrit en entier à chaque appel persisté (lecture + [appendWithRotation] +
  * écriture) plutôt qu'un simple append -- plus simple à raisonner/tester, et largement suffisant vu
  * la fréquence réelle des événements INFO/WARN/ERROR de cette app (connexions/erreurs ponctuelles,
- * pas le flux 20-60Hz du tracking qui reste, lui, en dessous du seuil DEBUG). Une erreur d'écriture
+ * pas le flux 20-30Hz du tracking qui reste, lui, en dessous du seuil DEBUG). Une erreur d'écriture
  * (disque plein, etc.) est avalée silencieusement -- la journalisation ne doit jamais faire planter
  * l'app ni elle-même déclencher un nouveau log en cascade.
  */

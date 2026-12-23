@@ -45,7 +45,7 @@ import com.guyiome.androidmocap.settings.ConnectionType
  * [faceDetected] est reçu séparément de [uiState] (issu de [MainViewModel.trackingFrame], mis à
  * jour à chaque frame) plutôt qu'inclus dedans -- ça garde [uiState] stable pour Compose, qui peut
  * alors sauter la recomposition de ce composable tant que ni l'icône de détection ni le reste de
- * l'état froid n'ont changé, au lieu de tout redessiner à 20-60 Hz.
+ * l'état froid n'ont changé, au lieu de tout redessiner à 20-30 Hz.
  */
 @Composable
 fun MainHud(

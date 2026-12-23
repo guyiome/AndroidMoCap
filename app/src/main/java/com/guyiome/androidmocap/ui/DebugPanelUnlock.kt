@@ -11,8 +11,8 @@ internal const val DEBUG_PANEL_UNLOCK_TAP_WINDOW_MS = 1000L
  * développeur Android ("taper 7 fois sur le numéro de build"),
  * appliqué ici à la ligne "Version de l'app" de [AdvancedSettingsScreen]. Volontairement non persisté
  * (état Compose local, `remember`) : le geste ne coûte que quelques secondes à refaire, contrairement
- * aux mocks eux-mêmes (voir `AppSettingsStore.debugForceArCoreUnavailable`/`debugForceGpuUnavailable`,
- * qui doivent survivre au redémarrage nécessaire à leur propre test).
+ * au mock du GPU (voir `AppSettingsStore.debugForceGpuUnavailable`,
+ * qui doit survivre au redémarrage nécessaire à son propre test).
  */
 internal data class DebugPanelUnlockState(
     val tapCount: Int = 0,

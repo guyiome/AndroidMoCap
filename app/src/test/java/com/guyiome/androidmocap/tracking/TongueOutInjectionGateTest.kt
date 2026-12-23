@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Couvre [TongueOutInjectionState.next]/[TongueOutInjectionState.confirmed] -- purs, JVM. */
+/** Couvre [TongueOutInjectionState.next]/[TongueOutInjectionState.aged]/[TongueOutInjectionState.confirmed] -- purs, JVM. */
 class TongueOutInjectionGateTest {
 
     @Test
@@ -57,11 +57,21 @@ class TongueOutInjectionGateTest {
     }
 
     @Test
-    fun `UNDECIDED remet le compteur a zero`() {
+    fun `UNDECIDED n'eteint pas une langue confirmee, TONGUE_IN si`() {
         var state = TongueOutInjectionState()
         repeat(2) { state = state.next(TongueEmbeddingClassification.TONGUE_OUT) }
-        state = state.next(TongueEmbeddingClassification.UNDECIDED)
-        assertEquals(0, state.consecutiveOutFrames)
+        repeat(5) { state = state.next(TongueEmbeddingClassification.UNDECIDED) }
+        assertTrue(state.confirmed())
+        assertFalse(state.next(TongueEmbeddingClassification.TONGUE_IN).confirmed())
+    }
+
+    @Test
+    fun `UNDECIDED avant confirmation remet le compteur a zero`() {
+        val state = TongueOutInjectionState()
+            .next(TongueEmbeddingClassification.TONGUE_OUT)
+            .next(TongueEmbeddingClassification.UNDECIDED)
+            .next(TongueEmbeddingClassification.TONGUE_OUT)
+        assertFalse(state.confirmed())
     }
 
     @Test
@@ -90,6 +100,42 @@ class TongueOutInjectionGateTest {
         }
     }
 
+    /** Langue confirmée à l'instant, puis [elapsedMs] d'images sans nouveau TONGUE_OUT. */
+    private fun heldFor(elapsedMs: Long, classification: TongueEmbeddingClassification?): TongueOutInjectionState {
+        var state = TongueOutInjectionState()
+        repeat(2) { state = state.next(TongueEmbeddingClassification.TONGUE_OUT) }
+        repeat((elapsedMs / 50).toInt()) {
+            state = state.aged(50)
+            if (tongueOutInjectionShouldUpdate(stage1Open = true, classification)) state = state.next(classification)
+        }
+        return state
+    }
+
+    @Test
+    fun `une langue que rien ne confirme plus finit par s'eteindre, score hesitant ou image inexploitable`() {
+        for (classification in listOf(TongueEmbeddingClassification.UNDECIDED, null)) {
+            assertTrue(heldFor(TONGUE_OUT_MAX_HOLD_MS, classification).confirmed())
+            assertFalse(heldFor(TONGUE_OUT_MAX_HOLD_MS + 50, classification).confirmed())
+        }
+    }
+
+    @Test
+    fun `chaque TONGUE_OUT relance le delai`() {
+        val state = heldFor(TONGUE_OUT_MAX_HOLD_MS, TongueEmbeddingClassification.UNDECIDED)
+            .next(TongueEmbeddingClassification.TONGUE_OUT)
+            .aged(TONGUE_OUT_MAX_HOLD_MS)
+        assertTrue(state.confirmed())
+    }
+
+    @Test
+    fun `deux TONGUE_OUT trop espaces ne confirment rien`() {
+        val state = TongueOutInjectionState()
+            .next(TongueEmbeddingClassification.TONGUE_OUT)
+            .aged(TONGUE_OUT_MAX_HOLD_MS + 1)
+            .next(TongueEmbeddingClassification.TONGUE_OUT)
+        assertFalse(state.confirmed())
+    }
+
     // --- tongueOutInjectionShouldUpdate -- ajoutee le 13 aout 2026 (revue de code) : avant cette
     // garde, l'appelant appelait next() a chaque frame camera, y compris celles ou aucune
     // classification n'avait ete tentee (throttle embed()), remettant le compteur a zero a tort.
@@ -101,7 +147,7 @@ class TongueOutInjectionGateTest {
 
     @Test
     fun `etage 1 ferme avec une classification non-null -- doit quand meme mettre a jour`() {
-        // Cas impossible en pratique (classifyTongueState n'est jamais appele si l'etage 1 est
+        // Cas impossible en pratique (classifyTongueScore n'est jamais appele si l'etage 1 est
         // ferme), mais la fonction reste correcte par construction : stage1Open=false suffit seul.
         assertTrue(tongueOutInjectionShouldUpdate(stage1Open = false, classification = TongueEmbeddingClassification.TONGUE_OUT))
     }

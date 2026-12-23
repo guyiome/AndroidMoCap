@@ -13,7 +13,9 @@ import java.net.InetAddress
 import java.net.PortUnreachableException
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -110,9 +112,18 @@ class VmcOscSender(
             buffer.get(bytes)
             return bytes
         }
+
+        /**
+         * Un seul thread, comme `Executors.newSingleThreadExecutor()`, sauf qu'il ignore ce qu'on lui donne
+         * après sa fermeture : l'image en cours d'analyse peut arriver dans [send] juste après une
+         * déconnexion, et l'exception levée par défaut fermait l'app.
+         */
+        internal fun newSendExecutor(): ExecutorService = ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), ThreadPoolExecutor.DiscardPolicy(),
+        )
     }
 
-    private val sendExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val sendExecutor: ExecutorService = newSendExecutor()
     // Builder + buffer réutilisés à chaque envoi plutôt que recréés par frame -- accès toujours
     // depuis sendExecutor (thread unique), donc sans besoin de synchronisation.
     private val serializerBuilder = OSCSerializerAndParserBuilder()

@@ -14,6 +14,7 @@ import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
 import com.guyiome.androidmocap.tracking.TrackingTier
+import com.guyiome.androidmocap.tracking.TrackingTierSelector
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -42,14 +43,13 @@ class AppSettingsStore(private val context: Context) {
         val PERSIST_BLENDSHAPE_SELECTION = booleanPreferencesKey("persist_blendshape_selection_enabled")
         val PERSISTED_BLENDSHAPE_SELECTION = stringSetPreferencesKey("persisted_blendshape_selection")
         val TIER_OVERRIDE = stringPreferencesKey("tier_override")
-        val DEBUG_FORCE_ARCORE_UNAVAILABLE = booleanPreferencesKey("debug_force_arcore_unavailable")
         val DEBUG_FORCE_GPU_UNAVAILABLE = booleanPreferencesKey("debug_force_gpu_unavailable")
         val LOG_LEVEL = stringPreferencesKey("log_level")
         val MIRROR_MODE = booleanPreferencesKey("mirror_mode_enabled")
         val TONGUE_OUT_DETECTION = booleanPreferencesKey("tongue_out_detection_enabled")
         val TONGUE_REFERENCES_CALIBRATED = booleanPreferencesKey("tongue_references_calibrated")
         val TONGUE_CALIBRATION_RECORDING_DURATION_MS = longPreferencesKey("tongue_calibration_recording_duration_ms")
-        val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin")
+        val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin_v2")
         val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
     }
 
@@ -156,15 +156,15 @@ class AppSettingsStore(private val context: Context) {
     /**
      * Force un palier de tracking spécifique au lieu de la sélection automatique -- `null` =
      * automatique (comportement par défaut, voir `TrackingTierSelector.select`). Pensé comme
-     * outil de diagnostic (ex. forcer `STANDARD` sur un appareil qui qualifierait pour `OPTIMAL`,
-     * pour tester le chemin CameraX sans dépendre d'un second appareil), pas une fonctionnalité
+     * outil de diagnostic (ex. forcer `COMPATIBLE` sur un appareil haut de gamme, pour tester le
+     * calcul sur processeur sans dépendre d'un second appareil), pas une fonctionnalité
      * utilisateur normale -- voir `AdvancedSettingsScreen`. Lu une seule fois au lancement
      * (`initializeTracking`, comme `persistBlendshapeSelectionEnabled`) : un changement en cours
      * de session ne s'applique qu'au prochain redémarrage de l'app, le pipeline caméra/MediaPipe
      * n'étant pas reconstruit à chaud.
      */
     val tierOverride: Flow<TrackingTier?> = context.appSettingsDataStore.data.map { prefs ->
-        prefs[Keys.TIER_OVERRIDE]?.let { name -> runCatching { TrackingTier.valueOf(name) }.getOrNull() }
+        prefs[Keys.TIER_OVERRIDE]?.let(TrackingTierSelector::fromSavedName)
     }
 
     suspend fun setTierOverride(tier: TrackingTier?) {
@@ -174,25 +174,11 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /**
-     * Mock de debug (panneau caché de `AdvancedSettingsScreen`) : force
-     * le repli CameraX au palier `OPTIMAL` même sur un appareil qui supporte réellement ARCore --
-     * permet de vérifier `ArCoreHeadPoseTracker.onUnavailable` sans dépendre d'un appareil
-     * incompatible. Désactivé par défaut. Persisté mais lu une seule fois au lancement
-     * (`initializeTracking`, comme [tierOverride]) : pas de reconstruction à chaud du pipeline
-     * caméra/MediaPipe, un changement ne s'applique qu'au prochain redémarrage complet de l'app.
-     */
-    val debugForceArCoreUnavailable: Flow<Boolean> = context.appSettingsDataStore.data.map { prefs ->
-        prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] ?: false
-    }
-
-    suspend fun setDebugForceArCoreUnavailable(enabled: Boolean) {
-        context.appSettingsDataStore.edit { prefs -> prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] = enabled }
-    }
-
-    /**
-     * Mock de debug : force le repli CPU au lieu du délégué GPU dans `FaceLandmarkerHelper`, même
-     * sur un appareil qui le supporte -- même principe et mêmes contraintes que
-     * [debugForceArCoreUnavailable] ci-dessus.
+     * Mock de debug (panneau caché de `AdvancedSettingsScreen`) : force le repli CPU au lieu du
+     * délégué GPU dans `FaceLandmarkerHelper`, même sur un appareil qui le supporte. Désactivé par
+     * défaut. Persisté mais lu une seule fois au lancement (`initializeTracking`, comme
+     * [tierOverride]) : pas de reconstruction à chaud du pipeline caméra/MediaPipe, un changement ne
+     * s'applique qu'au prochain redémarrage complet de l'app.
      */
     val debugForceGpuUnavailable: Flow<Boolean> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.DEBUG_FORCE_GPU_UNAVAILABLE] ?: false
@@ -203,7 +189,7 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /**
-     * Réinitialise en un seul appel les mocks de debug persistés ci-dessus -- accessible depuis
+     * Réinitialise le mock de debug persisté ci-dessus -- accessible depuis
      * l'indicateur toujours visible de `AdvancedSettingsScreen` sans avoir à refaire le geste de
      * déverrouillage juste pour corriger un mock resté actif par erreur. Ne touche pas à
      * [tierOverride] (réglage diagnostic préexistant et distinct) ni au mock thermique
@@ -211,7 +197,6 @@ class AppSettingsStore(private val context: Context) {
      */
     suspend fun resetDebugOverrides() {
         context.appSettingsDataStore.edit { prefs ->
-            prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] = false
             prefs[Keys.DEBUG_FORCE_GPU_UNAVAILABLE] = false
         }
     }
@@ -273,7 +258,7 @@ class AppSettingsStore(private val context: Context) {
     /**
      * Miroir UI-only de l'état réel de la calibration de l'étage 3 --
      * la source de vérité reste `TongueCalibrationStore.load() != null` (fichier `filesDir`, pas
-     * DataStore : deux vecteurs de floats n'ont pas leur place dans des préférences scalaires).
+     * DataStore : un tableau de floats n'a pas sa place dans des préférences scalaires).
      * Ce flag évite juste une lecture disque réactive à chaque recomposition de l'écran de
      * calibration -- mis à jour juste après un `TongueCalibrationStore.save()` réussi.
      */
@@ -290,10 +275,8 @@ class AppSettingsStore(private val context: Context) {
      * debug plutôt que codée en dur (voir
      * `TongueCalibrationRecordingState.DEFAULT_CALIBRATION_RECORDING_DURATION_MS`) : les étages 1/2
      * ont demandé sept sessions de réglage sur device, éviter le même cycle rebuild+reinstall pour
-     * chaque essai ici. Les deux phases ("langue dehors"/"langue rentrée") en dérivent chacune par
-     * leur propre multiplicateur depuis le 13 août 2026 -- voir
-     * `TONGUE_OUT_RECORDING_MULTIPLIER`/`TONGUE_IN_RECORDING_MULTIPLIER`, pas la valeur brute
-     * directement.
+     * chaque essai ici. Unité de base : la durée réelle de chaque pose en est le multiple
+     * `CALIBRATION_RECORDING_MULTIPLIER`.
      */
     val tongueCalibrationRecordingDurationMs: Flow<Long> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.TONGUE_CALIBRATION_RECORDING_DURATION_MS] ?: DEFAULT_CALIBRATION_RECORDING_DURATION_MS
@@ -304,7 +287,8 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /** Marge de classification de l'étage 3 -- même rationale que la durée ci-dessus, voir
-     *  `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`. */
+     *  `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`. Clé "_v2" depuis le 23 décembre
+     *  2026 : la marge porte sur le score du modèle appris, plus sur un écart de similarités. */
     val tongueClassificationMargin: Flow<Float> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.TONGUE_CLASSIFICATION_MARGIN] ?: DEFAULT_CLASSIFICATION_MARGIN
     }

@@ -2,7 +2,7 @@ package com.guyiome.androidmocap.tracking
 
 /**
  * Étage 2 de la cascade de détection de la langue tirée : analyse
- * couleur pure du recadrage buccal produit par [mouthCropRegion], à la recherche d'une teinte
+ * couleur pure de l'image de la bouche ([mouthCrop], [renderMouthBitmap]), à la recherche d'une teinte
  * rose/rouge saturée dépassant la ligne des lèvres inférieures. Toujours aucun réseau de neurones
  * à ce stade -- juste de la géométrie couleur.
  *
@@ -19,6 +19,10 @@ package com.guyiome.androidmocap.tracking
  * l'ancien seuil, qui excluait alors 100% des pixels quel que soit l'état de la langue -- voir
  * `DEFAULT_COLOR_RATIO_THRESHOLD` pour ce que ce réglage plus permissif implique pour le mécanisme
  * de discrimination réel.
+ *
+ * ⚠️ Diagnostic seul (`TONGUE_DIAGNOSTIC_LOGGING`), et tous ces ratios ont été mesurés sur l'ancien
+ * recadrage (avant le 23 décembre 2026, voir [LipLandmarkIndices]) : ils ne valent plus pour l'actuel,
+ * qui montre aussi le menton et les alentours de la bouche.
  */
 internal const val TONGUE_MIN_SATURATION = 0.15f
 internal const val TONGUE_MIN_VALUE = 0.25f
@@ -72,7 +76,7 @@ internal fun tonguePixelRatio(pixelsArgb: IntArray): Float {
 }
 
 /**
- * Calé sur une vraie mesure device (11 août 2026, palier ARCore, un seul éclairage/utilisateur --
+ * Calé sur une vraie mesure device (11 août 2026, images d'ARCore, retiré depuis, un seul éclairage/utilisateur --
  * à revalider dans d'autres conditions) : bouche ouverte sans langue -> ratio 0,81-0,93 (n=64) ;
  * langue tirée -> ratio 0,95-0,99 (n=39), **aucun chevauchement** sur cet essai. 0,93 se place dans
  * l'écart avec une marge des deux côtés. Le mécanisme réel n'est pas "détecter le rose de la langue
