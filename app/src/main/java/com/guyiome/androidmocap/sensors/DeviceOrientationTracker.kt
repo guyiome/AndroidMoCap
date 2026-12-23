@@ -15,10 +15,9 @@ import com.guyiome.androidmocap.tracking.RotationMath
  * sautes près de composants électroniques/aimants comme les enceintes).
  *
  * Sert à distinguer "la tête a bougé" de "le téléphone/support a bougé" : MediaPipe calcule la
- * pose de la tête relative à la caméra, donc si on incline/tourne le téléphone sans bouger la
- * tête, MediaPipe voit quand même une rotation. On expose ici la rotation du téléphone comme une
- * MATRICE (pas des angles déjà décomposés) pour que MainViewModel la compose avec la pose de tête
- * en espace matriciel -- voir [RotationMath] pour l'explication de pourquoi c'est nécessaire.
+ * pose de la tête relative à la caméra, donc si le téléphone tourne comme un volant sans que la tête
+ * bouge, MediaPipe voit quand même une rotation. Voir [RotationMath.composeCalibratedEuler] pour ce qui
+ * en est annulé, et pourquoi pas le reste.
  */
 class DeviceOrientationTracker(context: Context) : SensorEventListener {
 
@@ -50,14 +49,11 @@ class DeviceOrientationTracker(context: Context) : SensorEventListener {
     fun snapshotRotationMatrix(): FloatArray = rotationMatrix.copyOf()
 
     /**
-     * Rotation du téléphone depuis [reference] (matrice 3x3 row-major, capturée à la calibration),
-     * exprimée dans le repère du téléphone à cet instant-là -- càd "de combien et autour de quel
-     * axe le téléphone a-t-il tourné depuis la calibration, vu depuis lui-même". C'est cette
-     * matrice qu'il faut composer (multiplier) avec la pose de tête brute, PAS soustraire des
-     * angles d'Euler déjà décomposés (non valide pour des rotations un peu importantes).
+     * De combien le téléphone a tourné dans le plan de son écran depuis [reference], capturée à la
+     * calibration par [snapshotRotationMatrix]. Voir [RotationMath.screenRollDegrees].
      */
-    fun rotationDeltaMatrix(reference: FloatArray): FloatArray =
-        RotationMath.multiply(RotationMath.transpose(reference), rotationMatrix)
+    fun screenRollDegreesSince(reference: FloatArray): Float =
+        RotationMath.screenRollDegrees(reference, rotationMatrix)
 
     override fun onSensorChanged(event: SensorEvent) {
         val matrix = FloatArray(9)

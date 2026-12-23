@@ -94,20 +94,69 @@ object RotationMath {
     )
 
     /**
-     * Combine en un seul appel testable les trois étapes faites à chaque frame dans
-     * [com.guyiome.androidmocap.ui.MainViewModel.handleTrackingResult] : annuler la rotation du
-     * téléphone lui-même depuis la calibration ([deviceDeltaMatrix]), puis exprimer le résultat
+     * De combien le téléphone a tourné dans le plan de son écran, comme un volant, entre [reference] et
+     * [current] (orientations téléphone -> monde, voir `DeviceOrientationTracker`). En degrés, positif
+     * dans le sens inverse des aiguilles d'une montre vu par la personne.
+     *
+     * Lu sur la direction de la verticale dans l'écran, donc indépendant du cap : le capteur l'oublie à
+     * chaque redémarrage (28° de saut mesurés sur device le 23 décembre 2026, téléphone immobile), et rien ne
+     * garantit qu'il ne dérive pas. Téléphone presque à plat, la verticale sort de l'écran et ne dit plus
+     * rien : repli sur la rotation totale autour de l'axe de l'écran.
+     */
+    fun screenRollDegrees(reference: FloatArray, current: FloatArray): Float {
+        val before = uprightAngleInScreen(reference)
+        val after = uprightAngleInScreen(current)
+        val radians = if (before != null && after != null) {
+            after - before
+        } else {
+            val delta = multiply(transpose(reference), current)
+            Math.atan2((delta[3] - delta[1]).toDouble(), (delta[0] + delta[4]).toDouble())
+        }
+        return Math.toDegrees(Math.IEEEremainder(radians, 2 * Math.PI)).toFloat()
+    }
+
+    /** Part minimale de la verticale dans le plan de l'écran pour s'y fier : téléphone relevé d'environ 17°. */
+    private const val MIN_VERTICAL_IN_SCREEN = 0.3
+
+    /** Angle, en radians, entre le haut de l'écran et la verticale ; `null` téléphone presque à plat. */
+    private fun uprightAngleInScreen(deviceToWorld: FloatArray): Double? {
+        // Troisième ligne : la verticale du monde, exprimée dans le repère du téléphone.
+        val x = deviceToWorld[6].toDouble()
+        val y = deviceToWorld[7].toDouble()
+        return if (Math.hypot(x, y) < MIN_VERTICAL_IN_SCREEN) null else Math.atan2(x, y)
+    }
+
+    /**
+     * Combine en un seul appel testable les étapes faites à chaque frame dans
+     * [com.guyiome.androidmocap.ui.MainViewModel.handleTrackingResult] : annuler la rotation du téléphone
+     * depuis la calibration ([phoneRollDegrees], voir [screenRollDegrees]), puis exprimer le résultat
      * relatif à la pose de tête de référence capturée à la calibration ([headRotationReference]).
      * Extrait ici (plutôt que laissé inline dans le ViewModel) précisément pour pouvoir couvrir ce
      * calcul -- le plus délicat de l'app, à l'origine de l'inversion d'axes déjà rencontrée -- par
      * des tests unitaires indépendants d'Android.
+     *
+     * **Seule la rotation dans le plan de l'écran est annulée**, parce que c'est la seule que MediaPipe voit
+     * en entier : le visage tourne d'autant dans l'image. Quand le téléphone bascule ou pivote, le visage
+     * s'y déplace sans presque changer d'aspect, et la pose n'en bouge que de 30 à 50 %. L'annuler en
+     * totalité ferait donc pencher l'avatar à la place. Mesuré le 23 décembre 2026 sur une caméra simulée
+     * et sur un vrai geste. Jusque-là, les trois axes étaient compensés, et dans le repère du téléphone au
+     * lieu de celui de la caméra : le volant ressortait doublé, la bascule entière.
      */
     fun composeCalibratedEuler(
         headRotationMatrix: FloatArray,
-        deviceDeltaMatrix: FloatArray,
+        phoneRollDegrees: Float,
         headRotationReference: FloatArray,
     ): FloatArray {
-        val headCompensated = multiply(deviceDeltaMatrix, headRotationMatrix)
+        // La caméra avant regarde en sens inverse de la personne : le même mouvement y tourne à l'envers.
+        val radians = Math.toRadians(-phoneRollDegrees.toDouble())
+        val c = Math.cos(radians).toFloat()
+        val s = Math.sin(radians).toFloat()
+        val cancelPhoneRoll = floatArrayOf(
+            c, -s, 0f,
+            s, c, 0f,
+            0f, 0f, 1f,
+        )
+        val headCompensated = multiply(cancelPhoneRoll, headRotationMatrix)
         val finalRotation = multiply(transpose(headRotationReference), headCompensated)
         return toEulerDegrees(finalRotation)
     }

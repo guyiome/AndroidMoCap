@@ -154,7 +154,7 @@ class RotationMathTest {
         )
         val result = RotationMath.composeCalibratedEuler(
             headRotationMatrix = head,
-            deviceDeltaMatrix = RotationMath.IDENTITY_3X3,
+            phoneRollDegrees = 0f,
             headRotationReference = RotationMath.IDENTITY_3X3,
         )
         val expected = RotationMath.toEulerDegrees(head)
@@ -202,7 +202,7 @@ class RotationMathTest {
         )
         val result = RotationMath.composeCalibratedEuler(
             headRotationMatrix = head,
-            deviceDeltaMatrix = RotationMath.IDENTITY_3X3,
+            phoneRollDegrees = 0f,
             headRotationReference = head,
         )
         for (angle in result) assertEquals(0f, angle, delta)

@@ -1130,9 +1130,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             performCalibration()
         }
 
-        // Rotation du téléphone lui-même depuis la calibration, dans son propre repère.
-        val deviceDelta = deviceOrientationTracker?.rotationDeltaMatrix(deviceRotationReference)
-            ?: RotationMath.IDENTITY_3X3
+        // De combien le téléphone lui-même a tourné, comme un volant, depuis la calibration.
+        val phoneRollDegrees = deviceOrientationTracker?.screenRollDegreesSince(deviceRotationReference) ?: 0f
 
         // Annule le mouvement du téléphone puis exprime le résultat relatif à la pose de
         // référence capturée à la calibration (= le nouveau "zéro") -- composition extraite dans
@@ -1140,7 +1139,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // RotationMath.composeCalibratedEuler.
         val calibratedEuler = RotationMath.composeCalibratedEuler(
             headRotationMatrix = result.headRotationMatrix,
-            deviceDeltaMatrix = deviceDelta,
+            phoneRollDegrees = phoneRollDegrees,
             headRotationReference = headRotationReference,
         )
 
