@@ -75,4 +75,12 @@ class VmcOscSenderTest {
         assertEquals(listOf("eyeBlinkLeft", 0.25f), (packets[1] as OSCMessage).arguments)
         assertEquals("/VMC/Ext/Blend/Apply", (packets[2] as OSCMessage).address)
     }
+
+    @Test
+    fun `un envoi recu apres la fermeture est ignore, sans exception`() {
+        // L'image en cours d'analyse arrive juste après une déconnexion : avant, l'app se fermait.
+        val executor = VmcOscSender.newSendExecutor()
+        executor.shutdown()
+        executor.execute { error("ne doit jamais tourner") }
+    }
 }
