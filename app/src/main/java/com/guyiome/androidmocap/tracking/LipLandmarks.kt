@@ -1,137 +1,163 @@
 package com.guyiome.androidmocap.tracking
 
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Indices dans le mesh 478 points de MediaPipe Face Landmarker. **Coins de bouche et lèvre
- * externe confirmés sur device le 11 août 2026** (première hypothèse -- 61/291 comme coins,
- * 0/17 comme lèvre sup./inf. externe -- infirmée par les coordonnées réelles : `mouthCropRegion`
- * produisait un rectangle de 2x3px constant, révélant que 61/291 sont en réalité quasi superposés
- * en X (Δx≈0,001, Δy≈0,046 -- une paire VERTICALE, pas des coins) alors que 0/17 partagent
- * exactement le même Y (Δx≈0,052, Δy≈0,000 -- une paire HORIZONTALE, les vrais coins). Indices
- * corrigés en conséquence ci-dessous. **13/14 restent une hypothèse non confirmée par inspection
- * visuelle directe** : les coordonnées observées les montrent eux aussi plutôt horizontaux
- * (Δx≈0,029, Δy≈0,002), pas la paire verticale "lèvre interne" attendue. Malgré ça,
- * [mouthOpennessRatio] (qui en dépend) est devenu un gate dur de l'étage 1 le 11 août 2026
- * (`TongueOutGate.mouthGeometricGateOpen`) : quels que soient
- * les indices 13/14 réels, le ratio qu'ils produisent sépare nettement et de façon reproductible
- * bouche pressée (~0,001-0,12) de bouche réellement ouverte (~0,44+) sur plusieurs sessions device
- * indépendantes -- validation comportementale, pas une confirmation des indices eux-mêmes. Si ce
- * gate se montre un jour peu fiable, revérifier 13/14 en premier.
+ * Indices dans le mesh 478 points de MediaPipe Face Landmarker, repris du modèle officiel
+ * (`mediapipe/modules/face_geometry/data/canonical_face_model.obj`, vérifié le 23 décembre 2026) --
+ * pas d'une déduction faite sur des coordonnées loggées.
+ *
+ * ⚠️ **Jusqu'au 23 décembre 2026, coins et milieu des lèvres étaient inversés ici** (0/17 pris pour
+ * les coins). L'inversion avait été "confirmée sur device" le 11 août 2026 avec le téléphone tenu en
+ * paysage : la rotation caméra étant fixe, le visage arrive alors couché dans l'image, et les coins
+ * s'y retrouvent l'un au-dessus de l'autre. Ne jamais déduire un indice de la seule position de ses
+ * coordonnées dans l'image sans tenir compte de la tenue du téléphone.
+ *
+ * "LEFT"/"RIGHT" = côté gauche/droit de l'image quand le visage y est droit et non mirroré.
  */
 internal object LipLandmarkIndices {
-    const val MOUTH_CORNER_LEFT = 0
-    const val MOUTH_CORNER_RIGHT = 17
-    const val UPPER_LIP_OUTER = 61
-    const val LOWER_LIP_OUTER = 291
+    const val MOUTH_CORNER_LEFT = 61
+    const val MOUTH_CORNER_RIGHT = 291
     const val UPPER_LIP_INNER = 13
     const val LOWER_LIP_INNER = 14
 
+    // Repères d'échelle et d'inclinaison du recadrage : ni les yeux ni le haut du visage ne bougent
+    // quand la bouche s'ouvre ou que la langue sort, contrairement à la bouche elle-même.
+    const val EYE_OUTER_LEFT = 33
+    const val EYE_OUTER_RIGHT = 263
+    const val FOREHEAD_TOP = 10
+    const val NOSE_BASE = 2
+
     /** Le plus grand indice référencé -- sert de garde-fou dans les fonctions ci-dessous. */
     val maxIndex: Int = maxOf(
-        MOUTH_CORNER_LEFT,
-        MOUTH_CORNER_RIGHT,
-        UPPER_LIP_OUTER,
-        LOWER_LIP_OUTER,
-        UPPER_LIP_INNER,
-        LOWER_LIP_INNER,
+        maxOf(MOUTH_CORNER_LEFT, MOUTH_CORNER_RIGHT, UPPER_LIP_INNER, LOWER_LIP_INNER),
+        maxOf(EYE_OUTER_LEFT, EYE_OUTER_RIGHT, FOREHEAD_TOP, NOSE_BASE),
     )
 }
 
-/** Rectangle en pixels image (pas en coordonnées normalisées) à recadrer dans le bitmap caméra. */
-internal data class MouthCropRegion(val x: Int, val y: Int, val width: Int, val height: Int)
+/**
+ * Carré à découper autour de la bouche, **aligné sur le visage et non sur l'image** : [topLeft] et
+ * [topRight] sont du côté du nez, [bottomLeft] du côté du menton, quelle que soit l'inclinaison de la
+ * tête ou la tenue du téléphone. En pixels image ; les coins peuvent déborder du cadre. Le quatrième
+ * coin se déduit des trois autres.
+ */
+internal data class MouthCrop(
+    val topLeft: Pair<Float, Float>,
+    val topRight: Pair<Float, Float>,
+    val bottomLeft: Pair<Float, Float>,
+    val sizePx: Float,
+)
 
 /**
- * Taille minimale (largeur ET hauteur, px) sous laquelle un recadrage est considéré dégénéré plutôt
- * que fiable -- trouvé sur device le 11 août 2026 : bouche fermée
- * + lèvre inférieure mordue/rentrée produit un recadrage de 7-14px de large (la ligne de contact
- * entre les lèvres pressées, pas l'intérieur de la bouche), contre 27-63px pour une bouche
- * réellement ouverte sur les mêmes sessions -- lu comme "100% couleur langue" à tort par l'étage 2
- * ET l'étage 3, alors que jawOpen (blendshape ML) restait élevé malgré une bouche géométriquement
- * fermée (mouthOpennessRatio proche de 0).
- *
- * **Historique de calage, pour ne pas répéter l'erreur** : un premier seuil à 15px réduisait le
- * faux positif sans le résoudre (faux `TONGUE_OUT` encore fréquents à 15-17px). Remonté à 25px sur
- * la base d'un seul relevé non contrôlé (`logcat -d` sur 6s mélangeant plusieurs gestes, pas un test
- * isolé propre) -- surcorrection confirmée par l'utilisateur : plus aucune détection possible même
- * langue réellement tirée. Redescendu à 15px, dernier état confirmé fonctionnel. **La largeur de
- * recadrage en pixels absolus n'était pas le bon signal principal** -- elle dépend de la
- * distance/position par rapport à la caméra, pas juste du geste. Le vrai correctif retenu est
- * `TongueOutGate.mouthGeometricGateOpen()` (gate dur sur `mouthOpennessRatio`, normalisé donc
- * indépendant de la distance caméra) -- ce garde-fou en
- * pixels **reste en place** comme filet de sécurité complémentaire (pas redondant : les deux
- * signaux ne mesurent pas la même chose, et ce garde-fou reste la seule protection pendant la
- * calibration elle-même, dont l'accès bitmap n'est volontairement pas gaté par
- * `mouthGeometricGateOpen` -- voir kdoc de `MainViewModel.sampleMouthTongueEmbedding`). Même leçon
- * que le seuil couleur de l'étage 2 : ne pas re-deviner un scalaire
- * sans un test contrôlé propre à l'appui.
+ * Côté minimal (px) sous lequel le visage est trop loin pour que la bouche soit lisible. Environ 7 cm
+ * sur le visage, donc ~70 px à la distance d'usage normale en 640x480.
  */
-internal const val MIN_CROP_DIMENSION_PX = 15
+internal const val MIN_MOUTH_CROP_SIZE_PX = 32f
+
+// Toutes en proportion de l'écart entre les coins externes des yeux (~8,9 cm sur le visage de
+// référence MediaPipe) : le carré va de juste sous le nez jusqu'au menton, avec de la marge de chaque
+// côté des lèvres -- une langue tirée y tient entièrement, bouche ouverte comprise.
+private const val CROP_SIDE_RATIO = 0.8f
+private const val CROP_ABOVE_MOUTH_RATIO = 0.18f
+
+/** Point le plus bas que peut atteindre une langue tirée : doit être dans l'image. */
+private const val TONGUE_REACH_RATIO = 0.4f
+
+/** Rapport écart des yeux / hauteur front-nez sur le visage de référence. */
+private const val EYE_SPAN_TO_FOREHEAD_NOSE = 0.86f
 
 /**
- * Ratio d'ouverture de bouche dérivé des landmarks (distance lèvre sup./inf. internes, normalisée
- * par la largeur de bouche) -- diagnostic croisé avec le score `jawOpen` brut de MediaPipe, même
- * esprit que la comparaison EAR géométrique/blendshape déjà en place pour les yeux. 0f si les
- * landmarks sont absents/trop courts ou si les coins de bouche sont confondus.
+ * Ratio d'ouverture de bouche : distance entre lèvres internes, rapportée à la largeur de bouche.
+ * Diagnostic croisé avec le score `jawOpen` brut de MediaPipe, même esprit que la comparaison EAR
+ * géométrique/blendshape des yeux. Mesuré en pixels : les deux distances sont perpendiculaires, donc
+ * faussées différemment par des coordonnées normalisées dès que l'image n'est pas carrée. `0f` si
+ * les landmarks sont absents/trop courts, si les dimensions image sont inconnues ou si les coins de
+ * bouche sont confondus.
  */
-internal fun mouthOpennessRatio(landmarks: List<Pair<Float, Float>>): Float {
-    if (landmarks.size <= LipLandmarkIndices.maxIndex) return 0f
-    val cornerLeft = landmarks[LipLandmarkIndices.MOUTH_CORNER_LEFT]
-    val cornerRight = landmarks[LipLandmarkIndices.MOUTH_CORNER_RIGHT]
-    val mouthWidth = distance(cornerLeft, cornerRight)
-    if (mouthWidth <= 0f) return 0f
-    val upperInner = landmarks[LipLandmarkIndices.UPPER_LIP_INNER]
-    val lowerInner = landmarks[LipLandmarkIndices.LOWER_LIP_INNER]
-    return distance(upperInner, lowerInner) / mouthWidth
-}
-
-/**
- * Calcule le rectangle (en pixels) à recadrer dans le bitmap caméra pour l'analyse couleur de
- * l'étage 2 -- centré horizontalement sur les coins de bouche avec une marge [marginRatio],
- * étendu verticalement au-delà de la lèvre inférieure d'un facteur [extraDownwardRatio] de la
- * largeur de bouche (une langue tirée dépasse la ligne des lèvres).
- * Pure -- ne touche à aucun `Bitmap`, se contente de calculer des coordonnées, clampées aux bornes
- * de l'image. `null` si les landmarks sont absents/trop courts, si les dimensions image sont
- * inconnues, si la bouche est dégénérée (coins confondus) plutôt qu'un rectangle de taille 0, ou si
- * le rectangle résultant est plus petit que [MIN_CROP_DIMENSION_PX] dans une dimension ou l'autre
- * (bouche pressée/lèvre mordue -- voir son kdoc).
- */
-internal fun mouthCropRegion(
+internal fun mouthOpennessRatio(
     landmarks: List<Pair<Float, Float>>,
     imageWidthPx: Int,
     imageHeightPx: Int,
-    marginRatio: Float = 0.25f,
-    extraDownwardRatio: Float = 0.6f,
-): MouthCropRegion? {
+): Float {
+    if (landmarks.size <= LipLandmarkIndices.maxIndex) return 0f
+    if (imageWidthPx <= 0 || imageHeightPx <= 0) return 0f
+    val toPx = pixelMapper(landmarks, imageWidthPx, imageHeightPx)
+    val mouthWidth = distance(toPx(LipLandmarkIndices.MOUTH_CORNER_LEFT), toPx(LipLandmarkIndices.MOUTH_CORNER_RIGHT))
+    if (mouthWidth <= 0f) return 0f
+    val lipGap = distance(toPx(LipLandmarkIndices.UPPER_LIP_INNER), toPx(LipLandmarkIndices.LOWER_LIP_INNER))
+    return lipGap / mouthWidth
+}
+
+/**
+ * Calcule le carré à découper autour de la bouche pour la détection de langue tirée.
+ *
+ * - **Inclinaison** : celle de la ligne des yeux. Le découpage est donc le même en portrait, en
+ *   paysage ou tête penchée -- condition pour qu'une calibration faite dans une tenue serve dans une
+ *   autre.
+ * - **Échelle** : le plus grand de l'écart des yeux (se resserre quand la tête tourne) et de la
+ *   hauteur front-nez (se resserre quand elle se baisse), jamais la taille de la bouche, qui change
+ *   justement avec le geste qu'on cherche à lire.
+ *
+ * Pure -- ne touche à aucun `Bitmap`. `null` si les landmarks sont absents/trop courts, si les
+ * dimensions image sont inconnues, si les yeux sont confondus, si le visage est trop loin
+ * ([MIN_MOUTH_CROP_SIZE_PX]) ou si la bouche ou la zone d'une langue tirée sort de l'image : mieux
+ * vaut ne rien conclure que de comparer une image à moitié vide.
+ */
+internal fun mouthCrop(
+    landmarks: List<Pair<Float, Float>>,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+): MouthCrop? {
     if (landmarks.size <= LipLandmarkIndices.maxIndex) return null
     if (imageWidthPx <= 0 || imageHeightPx <= 0) return null
+    val toPx = pixelMapper(landmarks, imageWidthPx, imageHeightPx)
 
-    val cornerLeft = landmarks[LipLandmarkIndices.MOUTH_CORNER_LEFT]
-    val cornerRight = landmarks[LipLandmarkIndices.MOUTH_CORNER_RIGHT]
-    val mouthWidthNorm = abs(cornerRight.first - cornerLeft.first)
-    if (mouthWidthNorm <= 0f) return null
+    val eyeLeft = toPx(LipLandmarkIndices.EYE_OUTER_LEFT)
+    val eyeRight = toPx(LipLandmarkIndices.EYE_OUTER_RIGHT)
+    val eyeSpan = distance(eyeLeft, eyeRight)
+    if (eyeSpan <= 0f) return null
+    // (acrossX, acrossY) : vers le côté droit du visage. Vers le menton = le même, tourné d'un quart
+    // de tour horaire (y vers le bas dans une image).
+    val acrossX = (eyeRight.first - eyeLeft.first) / eyeSpan
+    val acrossY = (eyeRight.second - eyeLeft.second) / eyeSpan
+    val downX = -acrossY
+    val downY = acrossX
 
-    val upperLip = landmarks[LipLandmarkIndices.UPPER_LIP_OUTER]
-    val lowerLip = landmarks[LipLandmarkIndices.LOWER_LIP_OUTER]
-    val topLipNorm = minOf(upperLip.second, lowerLip.second)
-    val bottomLipNorm = maxOf(upperLip.second, lowerLip.second)
+    val foreheadToNose = distance(toPx(LipLandmarkIndices.FOREHEAD_TOP), toPx(LipLandmarkIndices.NOSE_BASE))
+    val scale = maxOf(eyeSpan, foreheadToNose * EYE_SPAN_TO_FOREHEAD_NOSE)
+    val side = scale * CROP_SIDE_RATIO
+    if (side < MIN_MOUTH_CROP_SIZE_PX) return null
 
-    val centerXNorm = (cornerLeft.first + cornerRight.first) / 2f
-    val halfWidthNorm = (mouthWidthNorm / 2f) * (1f + marginRatio)
+    val cornerLeft = toPx(LipLandmarkIndices.MOUTH_CORNER_LEFT)
+    val cornerRight = toPx(LipLandmarkIndices.MOUTH_CORNER_RIGHT)
+    val centerX = (cornerLeft.first + cornerRight.first) / 2f
+    val centerY = (cornerLeft.second + cornerRight.second) / 2f
 
-    val leftNorm = (centerXNorm - halfWidthNorm).coerceIn(0f, 1f)
-    val rightNorm = (centerXNorm + halfWidthNorm).coerceIn(0f, 1f)
-    val topNorm = (topLipNorm - mouthWidthNorm * marginRatio).coerceIn(0f, 1f)
-    val bottomNorm = (bottomLipNorm + mouthWidthNorm * extraDownwardRatio).coerceIn(0f, 1f)
+    fun fromMouthCenter(across: Float, down: Float): Pair<Float, Float> =
+        (centerX + acrossX * across + downX * down) to (centerY + acrossY * across + downY * down)
 
-    val x = (leftNorm * imageWidthPx).toInt()
-    val y = (topNorm * imageHeightPx).toInt()
-    val width = ((rightNorm - leftNorm) * imageWidthPx).toInt()
-    val height = ((bottomNorm - topNorm) * imageHeightPx).toInt()
-    if (width < MIN_CROP_DIMENSION_PX || height < MIN_CROP_DIMENSION_PX) return null
+    val tongueReach = fromMouthCenter(across = 0f, down = scale * TONGUE_REACH_RATIO)
+    val visible = listOf(cornerLeft, cornerRight, tongueReach).all { (x, y) ->
+        x >= 0f && x <= imageWidthPx && y >= 0f && y <= imageHeightPx
+    }
+    if (!visible) return null
 
-    return MouthCropRegion(x, y, width, height)
+    val top = -scale * CROP_ABOVE_MOUTH_RATIO
+    return MouthCrop(
+        topLeft = fromMouthCenter(across = -side / 2f, down = top),
+        topRight = fromMouthCenter(across = side / 2f, down = top),
+        bottomLeft = fromMouthCenter(across = -side / 2f, down = top + side),
+        sizePx = side,
+    )
+}
+
+private fun pixelMapper(
+    landmarks: List<Pair<Float, Float>>,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+): (Int) -> Pair<Float, Float> = { index ->
+    val (x, y) = landmarks[index]
+    (x * imageWidthPx) to (y * imageHeightPx)
 }
 
 private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {

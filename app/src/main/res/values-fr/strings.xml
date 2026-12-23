@@ -159,18 +159,22 @@
     <!-- Écran Fonctionnalités expérimentales -->
     <string name="experimental_features_title">Fonctionnalités expérimentales</string>
     <string name="experimental_tongue_detection_title">Détection langue tirée</string>
-    <string name="experimental_tongue_detection_description">Désactivé par défaut -- expérimental, de rares faux positifs restent possibles.</string>
+    <string name="experimental_tongue_detection_description">Désactivé par défaut, expérimental. Recalibre après avoir déplacé le téléphone.</string>
+    <string name="experimental_tongue_not_calibrated">Pas calibrée : la langue n\'est pas détectée.</string>
     <string name="experimental_tongue_calibration_button">Calibrer la détection…</string>
 
     <!-- Écran de calibration langue tirée -->
     <string name="tongue_calibration_title">Calibration langue tirée</string>
-    <string name="tongue_calibration_steps_overview">Deux étapes : langue dehors, puis langue rentrée.</string>
-    <string name="tongue_calibration_status_never">Jamais calibré pour l\'instant.</string>
+    <string name="tongue_calibration_steps_overview">Trois étapes : langue dehors, langue rentrée, puis bouche grande ouverte.</string>
+    <string name="tongue_calibration_status_never">Pas calibré.</string>
     <string name="tongue_calibration_status_calibrated">Calibré ✓</string>
+    <string name="tongue_calibration_status_failed">Calibration ratée. Garde tout ton visage dans l\'image et recommence.</string>
     <string name="tongue_calibration_status_prepare_out">Prépare-toi à tirer la langue…</string>
-    <string name="tongue_calibration_status_recording_out">Tire la langue -- bouge-la légèrement (haut/bas, gauche/droite) en la maintenant sortie…</string>
+    <string name="tongue_calibration_status_recording_out">Tire la langue -- bouge-la et ouvre plus ou moins la bouche, sans la rentrer…</string>
     <string name="tongue_calibration_status_prepare_in">Prépare-toi à rentrer la langue…</string>
-    <string name="tongue_calibration_status_recording_in">Langue rentrée -- ouvre et ferme la mâchoire plusieurs fois, langue toujours rentrée…</string>
+    <string name="tongue_calibration_status_recording_in">Langue rentrée -- parle, souris et mords ta lèvre…</string>
+    <string name="tongue_calibration_status_prepare_open">Prépare-toi à ouvrir grand la bouche…</string>
+    <string name="tongue_calibration_status_recording_open">Ouvre très grand la bouche, langue rentrée -- referme et rouvre plusieurs fois…</string>
     <string name="tongue_calibration_button_start">Démarrer la calibration</string>
     <string name="tongue_calibration_button_recalibrate">Recalibrer</string>
     <string name="tongue_calibration_button_cancel">Annuler</string>

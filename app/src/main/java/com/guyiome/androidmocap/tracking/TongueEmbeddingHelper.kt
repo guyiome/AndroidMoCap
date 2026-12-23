@@ -85,11 +85,11 @@ class TongueEmbeddingHelper(
             val options = ImageEmbedder.ImageEmbedderOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.IMAGE)
-                // L2-normalisé : les magnitudes des embeddings restent bien comportées pour un
-                // éventuel log diagnostic des normes brutes -- sans effet sur la similarité cosinus
-                // elle-même (déjà invariante à l'échelle par construction).
+                // L2-normalisé, et à garder ainsi : le modèle appris à la calibration dépend de
+                // l'échelle des embeddings. Retirer la normalisation fausserait, sans aucune erreur,
+                // toutes les calibrations déjà enregistrées.
                 .setL2Normalize(true)
-                // Embeddings flottants, pas quantifiés -- classifyTongueState (TongueEmbeddingClassifier.kt)
+                // Embeddings flottants, pas quantifiés -- classifyTongueScore (TongueEmbeddingClassifier.kt)
                 // travaille sur FloatArray, un embedding quantifié demanderait une comparaison différente.
                 .setQuantize(false)
                 .build()
@@ -104,8 +104,8 @@ class TongueEmbeddingHelper(
     }
 
     /**
-     * Calcule l'embedding de [bitmap] (déjà recadré sur la zone buccale, voir `mouthCropRegion` dans
-     * `LipLandmarks.kt`) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
+     * Calcule l'embedding de [bitmap] (image de la bouche déjà découpée et redressée, voir
+     * [renderMouthBitmap]) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
      * par les étages 1+2, jamais en continu. `null` en cas d'échec (embedder pas prêt, image
      * invalide, aucun embedding renvoyé) plutôt qu'une exception -- même contrat que
      * `sampleMouthTonguePixelRatio` (MainViewModel.kt) dans le même genre de situation.

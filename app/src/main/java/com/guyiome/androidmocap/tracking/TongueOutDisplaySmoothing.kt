@@ -7,7 +7,7 @@ package com.guyiome.androidmocap.tracking
  * souvent `TONGUE_OUT`/`UNDECIDED` d'une frame à l'autre (jamais `TONGUE_IN` à tort dans les données
  * collectées ce jour-là -- juste "confiant" vs "pas sûr"), ce qui se traduisait par un clignotement
  * 1/0 rapide et gênant à l'écran plutôt qu'un signal stable. Ne touche à aucune décision de la
- * cascade elle-même (`etage3`/`simOut`/`simIn` restent inchangés, purement diagnostiques dans les
+ * cascade elle-même (`etage3`/`score` restent inchangés, purement diagnostiques dans les
  * logs) -- lisse uniquement la valeur affichée.
  *
  * ⚠️ **Piloté à l'origine le panneau de test LOCAL uniquement, plus depuis le 13 août 2026** : une

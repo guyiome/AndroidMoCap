@@ -22,8 +22,7 @@ internal fun jawOpenGateOpen(jawOpenScore: Float, threshold: Float = DEFAULT_JAW
  * délibérément la lèvre, une fois en position neutre.
  * [mouthOpennessRatio] (`LipLandmarks.kt`), normalisé par la largeur de bouche donc indépendant de
  * la distance/position par rapport à la caméra (contrairement à une taille de recadrage en pixels
- * absolus, dont un premier essai de garde-fou s'est révélé trop fragile -- voir kdoc de
- * `MIN_CROP_DIMENSION_PX`), sépare nettement les deux cas sur toutes les données collectées ce
+ * absolus, dont un premier essai de garde-fou s'est révélé trop fragile), sépare nettement les deux cas sur toutes les données collectées ce
  * jour-là : bouche pressée/fermée ≈ 0,001-0,12, bouche réellement ouverte (avec ou sans langue) ≈
  * 0,44+. Seuil choisi à mi-chemin avec une marge confortable des deux côtés, pas finement calé.
  *
@@ -36,6 +35,11 @@ internal fun jawOpenGateOpen(jawOpenScore: Float, threshold: Float = DEFAULT_JAW
  * plus l'étage 1 -- l'étage 3 (calibration personnelle + anti-rebond d'injection, nettement
  * renforcé depuis) s'est montré capable de rejeter seul le cas "bouche pressée" (confirmé sur
  * device : classé `TONGUE_IN`, pas confondu avec `TONGUE_OUT`).
+ *
+ * ⚠️ **Toutes ces valeurs datent d'avant le 23 décembre 2026**, quand [mouthOpennessRatio] divisait
+ * par la hauteur des lèvres au lieu de la largeur de bouche (indices inversés, voir
+ * [LipLandmarkIndices]). Le seuil et la conclusion de chevauchement sont à remesurer avant tout
+ * nouvel usage.
  */
 internal const val DEFAULT_MOUTH_GEOMETRIC_GATE_THRESHOLD = 0.2f
 

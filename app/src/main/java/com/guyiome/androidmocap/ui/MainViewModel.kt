@@ -52,13 +52,9 @@ import com.guyiome.androidmocap.tracking.correctEyeBlinkScores
 import com.guyiome.androidmocap.tracking.InferenceLoadState
 import com.guyiome.androidmocap.tracking.isRunningHigh
 import com.guyiome.androidmocap.tracking.isElevated
-import com.guyiome.androidmocap.tracking.classifyTongueState
-import com.guyiome.androidmocap.tracking.cosineSimilarity
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_PREPARE_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
-import com.guyiome.androidmocap.tracking.TONGUE_IN_RECORDING_MULTIPLIER
-import com.guyiome.androidmocap.tracking.TONGUE_OUT_RECORDING_MULTIPLIER
 import com.guyiome.androidmocap.tracking.TongueEmbeddingClassification
 import com.guyiome.androidmocap.tracking.TongueOutDisplayState
 import com.guyiome.androidmocap.tracking.TongueOutInjectionState
@@ -67,18 +63,23 @@ import com.guyiome.androidmocap.tracking.tongueOutInjectionShouldUpdate
 import com.guyiome.androidmocap.tracking.jawOpenGateOpen
 import com.guyiome.androidmocap.tracking.mouthGeometricGateOpen
 import com.guyiome.androidmocap.tracking.mirrorFaceTrackingResult
-import com.guyiome.androidmocap.tracking.mouthCropRegion
+import com.guyiome.androidmocap.tracking.CALIBRATION_RECORDING_MULTIPLIER
+import com.guyiome.androidmocap.tracking.TongueClassifier
+import com.guyiome.androidmocap.tracking.classifyTongueScore
+import com.guyiome.androidmocap.tracking.isPreparation
+import com.guyiome.androidmocap.tracking.score
+import com.guyiome.androidmocap.tracking.mouthCrop
 import com.guyiome.androidmocap.tracking.mouthOpennessRatio
-import com.guyiome.androidmocap.tracking.newTongueCalibrationRecording
-import com.guyiome.androidmocap.tracking.result
-import com.guyiome.androidmocap.tracking.tick
+import com.guyiome.androidmocap.tracking.renderMouthBitmap
+import com.guyiome.androidmocap.tracking.TongueCalibrationOutcome
 import com.guyiome.androidmocap.tracking.TongueCalibrationPhase
 import com.guyiome.androidmocap.tracking.TongueCalibrationRecordingState
-import com.guyiome.androidmocap.tracking.TongueCalibrationResult
+import com.guyiome.androidmocap.tracking.TongueCalibrationSession
 import com.guyiome.androidmocap.tracking.TongueColorBaseline
 import com.guyiome.androidmocap.tracking.TongueEmbeddingHelper
 import com.guyiome.androidmocap.tracking.tonguePixelRatio
 import com.guyiome.androidmocap.tracking.FaceTrackingResult
+import com.guyiome.androidmocap.tracking.MOUTH_BITMAP_SIZE_PX
 import com.guyiome.androidmocap.tracking.REST_VARIANCE_THRESHOLD
 import com.guyiome.androidmocap.tracking.RotationMath
 import com.guyiome.androidmocap.tracking.ThermalThrottleState
@@ -89,6 +90,7 @@ import com.guyiome.androidmocap.tracking.next
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
 import com.guyiome.androidmocap.tracking.achievableFrameRate
+import com.guyiome.androidmocap.tracking.aged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -265,8 +267,10 @@ data class MainUiState(
     // Compte à rebours affiché pendant une phase de calibration (enregistrement ou pause de
     // préparation), null hors calibration -- voir handleTrackingResult().
     val tongueCalibrationSecondsRemaining: Int? = null,
+    // Issue de la calibration qui vient de finir, null sinon (jamais lancée, annulée, ou en cours).
+    val tongueCalibrationOutcome: TongueCalibrationOutcome? = null,
     // Miroir UI-only (voir AppSettingsStore.tongueReferencesCalibrated) -- source de vérité réelle :
-    // tongueCalibrationResult (privé, chargé depuis TongueCalibrationStore).
+    // tongueClassifier (privé, chargé depuis TongueCalibrationStore).
     val tongueReferencesCalibrated: Boolean = false,
     // Réglables depuis le panneau debug (ExperimentalFeaturesScreen), voir
     // AppSettingsStore.tongueCalibrationRecordingDurationMs/tongueClassificationMargin.
@@ -362,7 +366,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         // Diagnostic de la cascade de détection de la langue tirée --
         // logue l'état des trois étages (porte jawOpen+mouthGeometric, ratio couleur brut/adaptatif,
-        // classification par embedding simOut/simIn) à chaque frame quand tongueOutDetectionEnabled
+        // classification par embedding, score) à chaque frame quand tongueOutDetectionEnabled
         // est actif. Phase 1 (étages 1+2) close le 11 août 2026 : étage 1 confirmé fiable, étage 2
         // fonctionnel mécaniquement mais son classifieur couleur seul jugé non fiable. Étage 3
         // (embedding + calibration) implémenté le même jour, activement débogué (locale de
@@ -380,6 +384,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // dans le budget). Repassé à `false`.
         private const val TONGUE_DIAGNOSTIC_LOGGING = false
         private const val TONGUE_DIAG_TAG = "TongueDiag"
+
+        /** Côté (px) de l'image analysée par l'étage 2 (diagnostic seul). */
+        private const val COLOR_SAMPLE_SIZE_PX = 64
 
         // Intervalle minimal entre deux appels à TongueEmbeddingHelper.embed() (natif, synchrone,
         // coûteux) -- voir tongueEmbeddingLastCallTimestampMs pour le contexte complet (ANR confirmé
@@ -452,9 +459,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // chaque frame, seulement mise à jour après un enregistrement de calibration réussi. @Volatile :
     // écrite sur Dispatchers.IO (chargement initial, sauvegarde de calibration) mais lue depuis le
     // thread de callback MediaPipe -- même raison que tongueEmbeddingHelper ci-dessus.
-    @Volatile private var tongueCalibrationResult: TongueCalibrationResult? = null
-    private var tongueCalibrationRecordingState = TongueCalibrationRecordingState()
-    private var tongueCalibrationLastTimestampMs: Long? = null
+    @Volatile private var tongueClassifier: TongueClassifier? = null
+    private val tongueCalibration = TongueCalibrationSession()
     // Lissage/anti-rebond de tongueOut -- pilote à la fois le panneau de test LOCAL et, depuis le
     // 13 août 2026, la valeur réellement injectée dans "final" envoyé au réseau : les deux
     // utilisent désormais le même signal debouncé/lissé, plus de distinction
@@ -466,7 +472,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // un court instant après la dernière confirmation, pour éviter tout clignotement en fin de tenue.
     private var tongueOutInjectionState = TongueOutInjectionState()
     private var tongueOutDisplayState = TongueOutDisplayState()
-    private var tongueOutDisplayLastTimestampMs: Long? = null
+    private var tongueOutLastTimestampMs: Long? = null
 
     // Calibration de la pose de tête neutre. Tout se compose en espace matriciel (voir
     // RotationMath) plutôt qu'en soustrayant des angles d'Euler déjà décomposés -- une simple
@@ -696,8 +702,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             // Chargée une seule fois au lancement -- pas de relecture disque réactive à chaque
             // frame, seulement mise à jour en mémoire après un enregistrement réussi (voir
-            // handleTrackingResult()).
-            tongueCalibrationResult = tongueCalibrationStore.load()
+            // finishTongueCalibration()).
+            val loaded = tongueCalibrationStore.load()
+            tongueClassifier = loaded
+            // Le miroir UI suit la source de vérité : une calibration d'un ancien format n'est plus
+            // relue (voir TongueCalibrationStore), l'écran ne doit pas continuer à l'annoncer.
+            if (loaded == null) appSettingsStore.setTongueReferencesCalibrated(false)
         }
         viewModelScope.launch {
             // Chargée une seule fois au lancement (first(), pas collect en continu comme les
@@ -1009,6 +1019,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tracker.stop()
                     arCoreHeadPoseTracker?.stop()
                     thermalPollingJob?.cancel()
+                    // La pose en cours est perdue : la reprendre au retour la clôturerait d'un coup, avec
+                    // une seule image prise au mauvais moment.
+                    cancelTongueCalibration()
                 }
                 else -> Unit
             }
@@ -1290,73 +1303,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // contre-productif. Temps écoulé depuis le tick précédent (pas un compte de frames), même
         // discipline que eyeBlinkCorrectionLastTimestampMs plus haut.
         // Réutilisé plus bas (cascade) pour éviter un double appel à embed() -- voir son usage.
-        val tongueCalibrationRecordingActive = tongueCalibrationRecordingState.phase != TongueCalibrationPhase.IDLE &&
-            tongueCalibrationRecordingState.phase != TongueCalibrationPhase.DONE
+        val tongueCalibrationRecordingActive = tongueCalibration.isActive
         if (tongueCalibrationRecordingActive) {
-            val calibrationElapsedMs = tongueCalibrationLastTimestampMs?.let { corrected.timestampMs - it } ?: 0L
-            tongueCalibrationLastTimestampMs = corrected.timestampMs
-            val embedding = sampleMouthTongueEmbedding(
-                corrected.timestampMs,
-                corrected.faceLandmarks,
-                corrected.imageWidthPx,
-                corrected.imageHeightPx,
-            )
-            val previousPhase = tongueCalibrationRecordingState.phase
-            val recordingDurationMs = _uiState.value.tongueCalibrationRecordingDurationMs
-            // Les deux phases dérivent de la même unité de base réglable par un multiplicateur
-            // dédié (voir kdoc TONGUE_OUT_RECORDING_MULTIPLIER/TONGUE_IN_RECORDING_MULTIPLIER,
-            // TongueCalibrationRecordingState.kt) -- couvre plusieurs cycles de variation pendant
-            // l'enregistrement (mouvement de mâchoire côté "in", légère variation de
-            // position/profondeur de la langue côté "out"), pas juste une pose statique.
-            val tongueOutDurationMs = recordingDurationMs * TONGUE_OUT_RECORDING_MULTIPLIER
-            val tongueInDurationMs = recordingDurationMs * TONGUE_IN_RECORDING_MULTIPLIER
-            tongueCalibrationRecordingState = tongueCalibrationRecordingState.tick(
-                calibrationElapsedMs,
-                embedding,
-                tongueOutDurationMs,
-                tongueInDurationMs = tongueInDurationMs,
-            )
-            if (tongueCalibrationRecordingState.phase == TongueCalibrationPhase.DONE) {
-                val result = tongueCalibrationRecordingState.result()
-                if (result != null) {
-                    tongueCalibrationResult = result
-                    tongueCalibrationStore.save(result)
-                    viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setTongueReferencesCalibrated(true) }
-                }
-                // Repart directement à IDLE -- une nouvelle calibration remplace entièrement
-                // l'ancienne (même principe que performCalibration(), pas de fusion partielle).
-                tongueCalibrationRecordingState = TongueCalibrationRecordingState()
-                tongueCalibrationLastTimestampMs = null
-                _uiState.update {
-                    it.copy(tongueCalibrationPhase = TongueCalibrationPhase.IDLE, tongueCalibrationSecondsRemaining = null)
-                }
-            } else {
-                // Compte à rebours dérivé du même état réel qui pilote l'accumulation (pas un
-                // minuteur indépendant, voir kdoc de TongueCalibrationScreen) -- durée de la phase
-                // courante selon qu'on est en enregistrement (réglable, panneau debug) ou en pause
-                // de préparation (constante, pas encore réglable). Poussé à _uiState seulement au
-                // changement de seconde affichée ou de phase, pas à chaque frame (même discipline
-                // que calibrationAnomalyFlagged) : ceil() pour un décompte 3,2,1 naturel plutôt que
-                // de sauter directement à 2 dès la première frame.
-                val phaseDurationMs = when (tongueCalibrationRecordingState.phase) {
-                    TongueCalibrationPhase.PREPARE_TONGUE_OUT,
-                    TongueCalibrationPhase.PREPARE_TONGUE_IN -> DEFAULT_CALIBRATION_PREPARE_DURATION_MS
-                    TongueCalibrationPhase.RECORDING_TONGUE_IN -> tongueInDurationMs
-                    else -> tongueOutDurationMs
-                }
-                val secondsRemaining = kotlin.math.ceil(
-                    (phaseDurationMs - tongueCalibrationRecordingState.elapsedMsInPhase) / 1000f
-                ).toInt().coerceAtLeast(0)
-                if (tongueCalibrationRecordingState.phase != previousPhase ||
-                    secondsRemaining != _uiState.value.tongueCalibrationSecondsRemaining
-                ) {
-                    _uiState.update {
-                        it.copy(
-                            tongueCalibrationPhase = tongueCalibrationRecordingState.phase,
-                            tongueCalibrationSecondsRemaining = secondsRemaining,
-                        )
-                    }
-                }
+            // Unité de base réglable, voir CALIBRATION_RECORDING_MULTIPLIER.
+            val recordingDurationMs =
+                _uiState.value.tongueCalibrationRecordingDurationMs * CALIBRATION_RECORDING_MULTIPLIER
+            val recording = tongueCalibration.tick(corrected.timestampMs, recordingDurationMs) {
+                sampleMouthTongueEmbedding(
+                    corrected.timestampMs,
+                    corrected.faceLandmarks,
+                    corrected.imageWidthPx,
+                    corrected.imageHeightPx,
+                )
+            }
+            when (recording?.phase) {
+                null -> Unit // annulée ou relancée pendant ce tick : son résultat ne compte plus
+                TongueCalibrationPhase.DONE -> finishTongueCalibration(recording)
+                else -> showTongueCalibrationProgress(recording, recordingDurationMs)
             }
         }
 
@@ -1375,7 +1338,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // avoir constaté sur device que jawOpen s'effondrait de façon inattendue pendant une
             // vraie langue tirée, pour vérifier si c'est un artefact du blendshape ML (la langue
             // perturbe le suivi des landmarks mâchoire) ou un vrai relâchement de la bouche.
-            val mouthGeometric = mouthOpennessRatio(corrected.faceLandmarks)
+            val mouthGeometric = mouthOpennessRatio(
+                corrected.faceLandmarks,
+                corrected.imageWidthPx,
+                corrected.imageHeightPx,
+            )
             var tongueOutClassification: TongueEmbeddingClassification? = null
             // ⚠️ mouthGeometricGateOpen retiré de la porte dure le 13 août 2026 -- gardé en
             // jawOpen seul. Ajouté le 11 août pour bloquer un faux positif
@@ -1395,12 +1362,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // 2026 -- évite trois appels équivalents à jawOpenGateOpen(jawOpen) sur la même frame).
             val stage1Open = jawOpenGateOpen(jawOpen)
             if (stage1Open) {
-                val ratio = sampleMouthTonguePixelRatio(
-                    corrected.timestampMs,
-                    corrected.faceLandmarks,
-                    corrected.imageWidthPx,
-                    corrected.imageHeightPx,
-                )
+                // Calculé seulement quand le diagnostic est actif : plus aucune décision ne s'appuie
+                // sur l'étage 2 (voir plus bas), inutile de redresser et parcourir une image de
+                // plus à chaque frame pour un résultat que personne ne lit.
+                val ratio = if (TONGUE_DIAGNOSTIC_LOGGING) {
+                    sampleMouthTonguePixelRatio(
+                        corrected.timestampMs,
+                        corrected.faceLandmarks,
+                        corrected.imageWidthPx,
+                        corrected.imageHeightPx,
+                    )
+                } else {
+                    null
+                }
                 // Diagnostic seul (loggé plus bas, "etage2=") -- ne gate rien. Le seuil fixe
                 // (DEFAULT_COLOR_RATIO_THRESHOLD, MouthColorAnalysis.kt) qu'il utilise s'est montré
                 // pas assez stable d'une session à l'autre pour porter une vraie décision ;
@@ -1427,9 +1401,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // chance de trancher. adaptiveFired/colorFired restent calculés et loggés
                 // (diagnostic), ne bloquent plus rien -- ne reste que jawOpenGateOpen (étage 1) ET
                 // une calibration existante.
-                var simOut: Float? = null
-                var simIn: Float? = null
-                val calibrationResult = tongueCalibrationResult
+                var tongueScore: Float? = null
+                val classifier = tongueClassifier
                 // Contre-pression (TONGUE_EMBEDDING_MIN_INTERVAL_MS, voir kdoc de
                 // tongueEmbeddingLastCallTimestampMs) -- embed() natif synchrone, ne pas le rappeler
                 // plus vite que ce débit même si l'étage 1 reste ouvert en continu sur des dizaines
@@ -1440,13 +1413,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } ?: false
                 // !tongueCalibrationRecordingActive (revue de code, 13 août 2026) : sans cette
                 // garde, une recalibration ("Recalibrer", calibration précédente encore chargée
-                // dans tongueCalibrationResult tant que la nouvelle n'est pas DONE) appelait embed()
+                // dans tongueClassifier tant que la nouvelle n'est pas DONE) appelait embed()
                 // deux fois par frame -- une fois ici (contre l'ancienne référence, gaspillé : sur
                 // le point de devenir obsolète) et une fois non-throttlée pour l'accumulateur de
                 // calibration (voir plus haut) -- même coût natif que celui protégé par
                 // TONGUE_EMBEDDING_MIN_INTERVAL_MS contre l'ANR, sur un chemin que ce throttle ne
                 // couvrait pas.
-                if (calibrationResult != null && !embeddingThrottled && !tongueCalibrationRecordingActive) {
+                if (classifier != null && !embeddingThrottled && !tongueCalibrationRecordingActive) {
                     tongueEmbeddingLastCallTimestampMs = corrected.timestampMs
                     val embedding = sampleMouthTongueEmbedding(
                         corrected.timestampMs,
@@ -1455,12 +1428,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         corrected.imageHeightPx,
                     )
                     if (embedding != null) {
-                        simOut = cosineSimilarity(embedding, calibrationResult.tongueOutReference)
-                        simIn = cosineSimilarity(embedding, calibrationResult.tongueInReference)
-                        tongueOutClassification = classifyTongueState(
-                            embedding,
-                            calibrationResult.tongueOutReference,
-                            calibrationResult.tongueInReference,
+                        tongueScore = classifier.score(embedding)
+                        tongueOutClassification = classifyTongueScore(
+                            tongueScore,
                             margin = _uiState.value.tongueClassificationMargin,
                         )
                     }
@@ -1473,13 +1443,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // reste proche de zéro (bouche quasi fermée) alors que ratio reste pégé à 1.0,
                     // signe possible d'un recadrage qui tombe sur la peau des lèvres plutôt que
                     // l'intérieur de la bouche quand celle-ci est peu ouverte.
-                    val region = mouthCropRegion(corrected.faceLandmarks, corrected.imageWidthPx, corrected.imageHeightPx)
+                    val crop = mouthCrop(corrected.faceLandmarks, corrected.imageWidthPx, corrected.imageHeightPx)
                     AppLog.d(
                         TONGUE_DIAG_TAG,
-                        "jawOpen=%.3f mouthGeo=%.3f etage1=OK ratio=%s etage2=%s etage2Adaptatif=%s baseline=%.4f etage3=%s simOut=%s simIn=%s recadrage=%s".format(
+                        "jawOpen=%.3f mouthGeo=%.3f etage1=OK ratio=%s etage2=%s etage2Adaptatif=%s baseline=%.4f etage3=%s score=%s recadrage=%s".format(
                             jawOpen, mouthGeometric, ratio, colorFired, adaptiveFired, tongueColorBaselineState.value,
-                            tongueOutClassification, simOut, simIn,
-                            region?.let { "x=${it.x} y=${it.y} w=${it.width} h=${it.height}" } ?: "null",
+                            tongueOutClassification, tongueScore,
+                            crop?.let { "hautGauche=${it.topLeft} hautDroite=${it.topRight} cote=${it.sizePx}" } ?: "null",
                         ),
                     )
                 }
@@ -1509,6 +1479,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // tentatives réussies mesuré sur device), malgré une classification qui revenait
             // pourtant correctement et régulièrement TONGUE_OUT. Voir kdoc de
             // tongueOutInjectionShouldUpdate().
+            val tongueOutElapsedMs = tongueOutLastTimestampMs?.let { corrected.timestampMs - it } ?: 0L
+            tongueOutLastTimestampMs = corrected.timestampMs
+            tongueOutInjectionState = tongueOutInjectionState.aged(tongueOutElapsedMs)
             if (tongueOutInjectionShouldUpdate(stage1Open, tongueOutClassification)) {
                 tongueOutInjectionState = tongueOutInjectionState.next(tongueOutClassification)
             }
@@ -1518,11 +1491,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Lissé (TongueOutDisplaySmoothing.kt) plutôt qu'un booléen brut par frame -- retour
             // utilisateur (11 août 2026) : pendant une tenue réelle, l'étage 3 alterne souvent
             // TONGUE_OUT/UNDECIDED d'une frame à l'autre, ce qui clignotait 1/0 à l'écran. Le
-            // lissage ne change aucune décision de la cascade elle-même (etage3/simOut/simIn dans
+            // lissage ne change aucune décision de la cascade elle-même (etage3/score dans
             // les logs restent bruts, non lissés/non debouncés).
-            val displayElapsedMs = tongueOutDisplayLastTimestampMs?.let { corrected.timestampMs - it } ?: 0L
-            tongueOutDisplayLastTimestampMs = corrected.timestampMs
-            tongueOutDisplayState = tongueOutDisplayState.next(debouncedClassification, displayElapsedMs)
+            tongueOutDisplayState = tongueOutDisplayState.next(debouncedClassification, tongueOutElapsedMs)
             val tongueOutDisplayValue = if (tongueOutDisplayState.displayedAsOut) 1f else 0f
             _trackingFrame.update { it.copy(allBlendshapes = it.allBlendshapes + BlendshapeScore("tongueOut", tongueOutDisplayValue)) }
             tongueOutValueForInjection = tongueOutDisplayValue
@@ -1549,36 +1520,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Étage 2 de la cascade langue tirée : recadre la région buccale à partir des
-     * landmarks puis calcule la fraction de pixels "couleur langue" ([tonguePixelRatio]). `null` si
-     * le recadrage est impossible (landmarks insuffisants) ou si le bitmap du frame correspondant
-     * n'est plus disponible. Essaie `cameraController` (palier CameraX) puis `arCoreHeadPoseTracker`
-     * (palier OPTIMAL) -- mutuellement exclusifs (voir leur déclaration), au plus un des deux
-     * renvoie un bitmap. `ArCoreHeadPoseTracker.peekLastBitmap` ajouté le 11 août 2026 pour lever la
-     * limite initiale de la phase 1 ("pas de pool de bitmap côté ARCore") -- voir son kdoc pour le
-     * détail (pas un vrai pool, juste le dernier bitmap converti retenu un instant de plus). Glue
-     * Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
+     * Image de la bouche, découpée et redressée ([mouthCrop]/[renderMouthBitmap]), commune aux étages 2
+     * et 3 de la cascade langue tirée. `null` si le recadrage est impossible (landmarks insuffisants,
+     * visage trop loin ou bouche hors champ) ou si le bitmap du frame correspondant n'est plus
+     * disponible. Essaie `cameraController` (palier CameraX) puis `arCoreHeadPoseTracker` (palier
+     * OPTIMAL) -- mutuellement exclusifs (voir leur déclaration), au plus un des deux renvoie un
+     * bitmap. Glue Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
      * `CameraController`/`ArCoreHeadPoseTracker` touchant `Bitmap`/`Canvas`.
      */
+    private fun sampleMouthBitmap(
+        frameTimeMs: Long,
+        landmarks: List<Pair<Float, Float>>,
+        imageWidthPx: Int,
+        imageHeightPx: Int,
+        sizePx: Int = MOUTH_BITMAP_SIZE_PX,
+    ): Bitmap? {
+        val crop = mouthCrop(landmarks, imageWidthPx, imageHeightPx) ?: return null
+        val bitmap = cameraController?.peekPooledBitmap(frameTimeMs)
+            ?: arCoreHeadPoseTracker?.peekLastBitmap(frameTimeMs)
+            ?: return null
+        return renderMouthBitmap(bitmap, crop, sizePx)
+    }
+
+    /** Étage 2 : fraction de pixels "couleur langue" ([tonguePixelRatio]) dans l'image de la bouche. */
     private fun sampleMouthTonguePixelRatio(
         frameTimeMs: Long,
         landmarks: List<Pair<Float, Float>>,
         imageWidthPx: Int,
         imageHeightPx: Int,
     ): Float? {
-        val region = mouthCropRegion(landmarks, imageWidthPx, imageHeightPx) ?: return null
-        val bitmap = cameraController?.peekPooledBitmap(frameTimeMs)
-            ?: arCoreHeadPoseTracker?.peekLastBitmap(frameTimeMs)
-            ?: return null
-        val pixels = IntArray(region.width * region.height)
-        bitmap.getPixels(pixels, 0, region.width, region.x, region.y, region.width, region.height)
+        // Petite image : une simple fraction de pixels n'a pas besoin de la taille du modèle, et ce
+        // calcul-ci tourne à chaque frame, sans limite de débit.
+        val mouth = sampleMouthBitmap(
+            frameTimeMs, landmarks, imageWidthPx, imageHeightPx, sizePx = COLOR_SAMPLE_SIZE_PX,
+        ) ?: return null
+        val pixels = IntArray(mouth.width * mouth.height)
+        mouth.getPixels(pixels, 0, mouth.width, 0, 0, mouth.width, mouth.height)
         return tonguePixelRatio(pixels)
     }
 
     /**
-     * Calcule l'embedding du recadrage buccal courant pour l'étage 3 -- réutilise le
-     * même accès bitmap synchrone que [sampleMouthTonguePixelRatio]. `null`
-     * si le recadrage est impossible, si aucun bitmap n'est disponible, ou si
+     * Étage 3 : embedding de l'image de la bouche. `null` dans les cas de [sampleMouthBitmap], ou si
      * [tongueEmbeddingHelper] n'est pas prêt (toggle expérimental éteint, ou pas encore de frame
      * traitée depuis son activation).
      */
@@ -1589,12 +1571,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         imageHeightPx: Int,
     ): FloatArray? {
         val helper = tongueEmbeddingHelper ?: return null
-        val region = mouthCropRegion(landmarks, imageWidthPx, imageHeightPx) ?: return null
-        val bitmap = cameraController?.peekPooledBitmap(frameTimeMs)
-            ?: arCoreHeadPoseTracker?.peekLastBitmap(frameTimeMs)
-            ?: return null
-        val cropped = Bitmap.createBitmap(bitmap, region.x, region.y, region.width, region.height)
-        return helper.embed(cropped)
+        val mouth = sampleMouthBitmap(frameTimeMs, landmarks, imageWidthPx, imageHeightPx) ?: return null
+        return helper.embed(mouth)
     }
 
     /**
@@ -1815,31 +1793,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Bouton "Démarrer" de `TongueCalibrationScreen` -- lance la première phase, désormais une
      * pause de préparation avant "langue dehors" (voir `newTongueCalibrationRecording`, ajoutée le
-     * 13 août 2026). `tongueCalibrationLastTimestampMs` remis à `null` : la toute première frame de
-     * calibration n'a pas de delta de temps significatif, voir son usage dans
-     * `handleTrackingResult()`.
+     * 13 août 2026).
      */
     fun startTongueCalibration() {
-        tongueCalibrationRecordingState = newTongueCalibrationRecording()
-        tongueCalibrationLastTimestampMs = null
+        // Modèle d'image absent, et pas simplement en cours de chargement (la première pause lui laisse
+        // le temps d'arriver) : dire la vraie raison tout de suite plutôt qu'après trois poses inutiles.
+        if (tongueEmbeddingHelper == null && !tongueEmbeddingSetupMutex.isLocked) {
+            AppLog.w(TAG, "Calibration langue impossible : modèle d'image non chargé")
+            _uiState.update { it.copy(tongueCalibrationOutcome = TongueCalibrationOutcome.UNAVAILABLE) }
+            return
+        }
+        val recording = tongueCalibration.start()
         // Démarre en PREPARE_TONGUE_OUT (voir newTongueCalibrationRecording) -- décompte initial
         // sur la durée de pause, pas d'enregistrement, pour un premier affichage cohérent avec le
         // décompte réel plutôt qu'un saut visible au premier tick.
         val initialSecondsRemaining = kotlin.math.ceil(DEFAULT_CALIBRATION_PREPARE_DURATION_MS / 1000f).toInt()
         _uiState.update {
             it.copy(
-                tongueCalibrationPhase = tongueCalibrationRecordingState.phase,
+                tongueCalibrationPhase = recording.phase,
                 tongueCalibrationSecondsRemaining = initialSecondsRemaining,
+                tongueCalibrationOutcome = null,
             )
         }
     }
 
-    /** Annule une calibration en cours -- remet la machine à IDLE, ne touche pas à une calibration déjà sauvegardée. */
+    /**
+     * Annule une calibration en cours -- remet la machine à IDLE, ne touche pas à une calibration déjà
+     * sauvegardée. À appeler aussi en quittant l'écran et en passant en arrière-plan : sinon elle
+     * continuerait en cachette et remplacerait la bonne. Sans effet s'il n'y en a pas.
+     */
     fun cancelTongueCalibration() {
-        tongueCalibrationRecordingState = TongueCalibrationRecordingState()
-        tongueCalibrationLastTimestampMs = null
-        _uiState.update { it.copy(tongueCalibrationPhase = TongueCalibrationPhase.IDLE, tongueCalibrationSecondsRemaining = null) }
+        tongueCalibration.cancel()
+        _uiState.update {
+            it.copy(
+                tongueCalibrationPhase = TongueCalibrationPhase.IDLE,
+                tongueCalibrationSecondsRemaining = null,
+                tongueCalibrationOutcome = null,
+            )
+        }
     }
+
+    /**
+     * Fin de la dernière pose : garde le modèle appris et annonce l'issue. Appelée depuis le thread de
+     * callback MediaPipe. Une calibration réussie remplace entièrement l'ancienne ; une ratée la laisse en
+     * place.
+     */
+    private fun finishTongueCalibration(recording: TongueCalibrationRecordingState) {
+        val result = tongueCalibration.finish(recording) ?: return
+        val classifier = result.classifier
+        if (classifier != null) {
+            tongueClassifier = classifier
+            tongueCalibrationStore.save(classifier)
+            viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setTongueReferencesCalibrated(true) }
+        } else {
+            AppLog.w(
+                TAG,
+                "Calibration langue refusée (exemples : dehors ${recording.tongueOutSamples.size}, " +
+                    "rentrée ${recording.tongueInSamples.size}, ouverte ${recording.mouthOpenSamples.size})",
+            )
+        }
+        updateTongueCalibrationUi(result.idle) {
+            it.copy(
+                tongueCalibrationPhase = TongueCalibrationPhase.IDLE,
+                tongueCalibrationSecondsRemaining = null,
+                tongueCalibrationOutcome = if (classifier != null) TongueCalibrationOutcome.SAVED else TongueCalibrationOutcome.FAILED,
+            )
+        }
+    }
+
+    /**
+     * Compte à rebours dérivé du même état réel qui pilote l'accumulation (pas un minuteur indépendant,
+     * voir kdoc de TongueCalibrationScreen) -- durée de la phase courante selon qu'on est en
+     * enregistrement (réglable, panneau debug) ou en pause de préparation (constante). Poussé à _uiState
+     * seulement au changement de seconde affichée ou de phase, pas à chaque frame (même discipline que
+     * calibrationAnomalyFlagged) : ceil() pour un décompte 3,2,1 naturel plutôt que de sauter directement
+     * à 2 dès la première frame.
+     */
+    private fun showTongueCalibrationProgress(recording: TongueCalibrationRecordingState, recordingDurationMs: Long) {
+        val phaseDurationMs = if (recording.phase.isPreparation) DEFAULT_CALIBRATION_PREPARE_DURATION_MS else recordingDurationMs
+        val secondsRemaining = kotlin.math.ceil((phaseDurationMs - recording.elapsedMsInPhase) / 1000f).toInt().coerceAtLeast(0)
+        val shown = _uiState.value
+        if (recording.phase != shown.tongueCalibrationPhase || secondsRemaining != shown.tongueCalibrationSecondsRemaining) {
+            updateTongueCalibrationUi(recording) {
+                it.copy(tongueCalibrationPhase = recording.phase, tongueCalibrationSecondsRemaining = secondsRemaining)
+            }
+        }
+    }
+
+    /** Affiche l'avancée de [recording], sauf si une annulation ou un nouveau départ l'a remplacé entre-temps. */
+    private inline fun updateTongueCalibrationUi(recording: TongueCalibrationRecordingState, change: (MainUiState) -> MainUiState) =
+        _uiState.update { if (tongueCalibration.isCurrent(recording)) change(it) else it }
 
     /** Réglages debug (durée d'enregistrement / marge de classification), voir `AppSettingsStore`. */
     fun setTongueCalibrationRecordingDurationMs(durationMs: Long) {

@@ -159,18 +159,22 @@
     <!-- Experimental features screen -->
     <string name="experimental_features_title">Experimental features</string>
     <string name="experimental_tongue_detection_title">Tongue-out detection</string>
-    <string name="experimental_tongue_detection_description">Off by default -- experimental, occasional false positives are still possible.</string>
+    <string name="experimental_tongue_detection_description">Off by default, experimental. Recalibrate after moving the phone.</string>
+    <string name="experimental_tongue_not_calibrated">Not calibrated: your tongue won\'t be detected.</string>
     <string name="experimental_tongue_calibration_button">Calibrate detection…</string>
 
     <!-- Tongue calibration screen -->
     <string name="tongue_calibration_title">Tongue-out calibration</string>
-    <string name="tongue_calibration_steps_overview">Two steps: tongue out, then tongue in.</string>
-    <string name="tongue_calibration_status_never">Never calibrated yet.</string>
+    <string name="tongue_calibration_steps_overview">Three steps: tongue out, tongue in, then mouth wide open.</string>
+    <string name="tongue_calibration_status_never">Not calibrated.</string>
     <string name="tongue_calibration_status_calibrated">Calibrated ✓</string>
+    <string name="tongue_calibration_status_failed">Calibration failed. Keep your whole face in view and try again.</string>
     <string name="tongue_calibration_status_prepare_out">Get ready to stick your tongue out…</string>
-    <string name="tongue_calibration_status_recording_out">Stick your tongue out -- move it slightly (up/down, side to side) while holding it out…</string>
+    <string name="tongue_calibration_status_recording_out">Stick your tongue out -- move it around and vary how wide your mouth is open, without pulling it back in…</string>
     <string name="tongue_calibration_status_prepare_in">Get ready to relax your tongue back in…</string>
-    <string name="tongue_calibration_status_recording_in">Tongue in -- open and close your jaw a few times, tongue always in…</string>
+    <string name="tongue_calibration_status_recording_in">Tongue in -- talk, smile and bite your lip…</string>
+    <string name="tongue_calibration_status_prepare_open">Get ready to open your mouth wide…</string>
+    <string name="tongue_calibration_status_recording_open">Open your mouth very wide, tongue in -- close it and open it again a few times…</string>
     <string name="tongue_calibration_button_start">Start calibration</string>
     <string name="tongue_calibration_button_recalibrate">Recalibrate</string>
     <string name="tongue_calibration_button_cancel">Cancel</string>

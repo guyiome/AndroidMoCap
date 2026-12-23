@@ -49,7 +49,7 @@ class AppSettingsStore(private val context: Context) {
         val TONGUE_OUT_DETECTION = booleanPreferencesKey("tongue_out_detection_enabled")
         val TONGUE_REFERENCES_CALIBRATED = booleanPreferencesKey("tongue_references_calibrated")
         val TONGUE_CALIBRATION_RECORDING_DURATION_MS = longPreferencesKey("tongue_calibration_recording_duration_ms")
-        val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin")
+        val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin_v2")
         val LAST_UPDATE_CHECK_TIMESTAMP_MS = longPreferencesKey("last_update_check_timestamp_ms")
     }
 
@@ -273,7 +273,7 @@ class AppSettingsStore(private val context: Context) {
     /**
      * Miroir UI-only de l'état réel de la calibration de l'étage 3 --
      * la source de vérité reste `TongueCalibrationStore.load() != null` (fichier `filesDir`, pas
-     * DataStore : deux vecteurs de floats n'ont pas leur place dans des préférences scalaires).
+     * DataStore : un tableau de floats n'a pas sa place dans des préférences scalaires).
      * Ce flag évite juste une lecture disque réactive à chaque recomposition de l'écran de
      * calibration -- mis à jour juste après un `TongueCalibrationStore.save()` réussi.
      */
@@ -290,10 +290,8 @@ class AppSettingsStore(private val context: Context) {
      * debug plutôt que codée en dur (voir
      * `TongueCalibrationRecordingState.DEFAULT_CALIBRATION_RECORDING_DURATION_MS`) : les étages 1/2
      * ont demandé sept sessions de réglage sur device, éviter le même cycle rebuild+reinstall pour
-     * chaque essai ici. Les deux phases ("langue dehors"/"langue rentrée") en dérivent chacune par
-     * leur propre multiplicateur depuis le 13 août 2026 -- voir
-     * `TONGUE_OUT_RECORDING_MULTIPLIER`/`TONGUE_IN_RECORDING_MULTIPLIER`, pas la valeur brute
-     * directement.
+     * chaque essai ici. Unité de base : la durée réelle de chaque pose en est le multiple
+     * `CALIBRATION_RECORDING_MULTIPLIER`.
      */
     val tongueCalibrationRecordingDurationMs: Flow<Long> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.TONGUE_CALIBRATION_RECORDING_DURATION_MS] ?: DEFAULT_CALIBRATION_RECORDING_DURATION_MS
@@ -304,7 +302,8 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /** Marge de classification de l'étage 3 -- même rationale que la durée ci-dessus, voir
-     *  `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`. */
+     *  `TongueEmbeddingClassifier.DEFAULT_CLASSIFICATION_MARGIN`. Clé "_v2" depuis le 23 décembre
+     *  2026 : la marge porte sur le score du modèle appris, plus sur un écart de similarités. */
     val tongueClassificationMargin: Flow<Float> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.TONGUE_CLASSIFICATION_MARGIN] ?: DEFAULT_CLASSIFICATION_MARGIN
     }

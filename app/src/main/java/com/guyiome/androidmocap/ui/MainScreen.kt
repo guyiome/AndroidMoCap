@@ -441,6 +441,7 @@ fun MainScreen(
                 TongueCalibrationScreen(
                     phase = uiState.tongueCalibrationPhase,
                     secondsRemaining = uiState.tongueCalibrationSecondsRemaining,
+                    outcome = uiState.tongueCalibrationOutcome,
                     isCalibrated = uiState.tongueReferencesCalibrated,
                     recordingDurationMs = uiState.tongueCalibrationRecordingDurationMs,
                     classificationMargin = uiState.tongueClassificationMargin,
@@ -449,7 +450,10 @@ fun MainScreen(
                     onCancel = { viewModel.cancelTongueCalibration() },
                     onSetRecordingDurationMs = { durationMs -> viewModel.setTongueCalibrationRecordingDurationMs(durationMs) },
                     onSetClassificationMargin = { margin -> viewModel.setTongueClassificationMargin(margin) },
-                    onClose = { showTongueCalibration = false },
+                    onClose = {
+                        viewModel.cancelTongueCalibration()
+                        showTongueCalibration = false
+                    },
                 )
             }
 

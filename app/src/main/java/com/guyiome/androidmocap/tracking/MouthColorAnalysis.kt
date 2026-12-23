@@ -2,7 +2,7 @@ package com.guyiome.androidmocap.tracking
 
 /**
  * Étage 2 de la cascade de détection de la langue tirée : analyse
- * couleur pure du recadrage buccal produit par [mouthCropRegion], à la recherche d'une teinte
+ * couleur pure de l'image de la bouche ([mouthCrop], [renderMouthBitmap]), à la recherche d'une teinte
  * rose/rouge saturée dépassant la ligne des lèvres inférieures. Toujours aucun réseau de neurones
  * à ce stade -- juste de la géométrie couleur.
  *
@@ -19,6 +19,10 @@ package com.guyiome.androidmocap.tracking
  * l'ancien seuil, qui excluait alors 100% des pixels quel que soit l'état de la langue -- voir
  * `DEFAULT_COLOR_RATIO_THRESHOLD` pour ce que ce réglage plus permissif implique pour le mécanisme
  * de discrimination réel.
+ *
+ * ⚠️ Diagnostic seul (`TONGUE_DIAGNOSTIC_LOGGING`), et tous ces ratios ont été mesurés sur l'ancien
+ * recadrage (avant le 23 décembre 2026, voir [LipLandmarkIndices]) : ils ne valent plus pour l'actuel,
+ * qui montre aussi le menton et les alentours de la bouche.
  */
 internal const val TONGUE_MIN_SATURATION = 0.15f
 internal const val TONGUE_MIN_VALUE = 0.25f
