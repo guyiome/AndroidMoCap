@@ -50,7 +50,7 @@ data class ThermalThrottleState(
 /**
  * Un sondage : [isThermalThrottling] est le résultat du dernier appel à
  * [com.guyiome.androidmocap.capabilities.DeviceCapabilityDetector.isThermalThrottling]. [nominalFps]
- * est le débit du palier choisi ([com.guyiome.androidmocap.tracking.TierConfig.targetFps]), constant
+ * est le débit du palier choisi, borné à ce que livre la caméra ([achievableFrameRate]), constant
  * pour toute la session -- passé à chaque appel plutôt que mémorisé dans l'état pour garder celui-ci
  * simple et sans hypothèse sur la durée de vie de l'appelant.
  */

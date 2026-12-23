@@ -6,8 +6,13 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.hardware.camera2.CaptureRequest
 import android.os.SystemClock
+import android.util.Range
 import android.util.Size
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -22,6 +27,8 @@ import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.framework.image.MPImage
 import com.guyiome.androidmocap.R
 import com.guyiome.androidmocap.logging.AppLog
+import com.guyiome.androidmocap.tracking.isFrameDue
+import com.guyiome.androidmocap.tracking.steadyFrameRate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -80,9 +87,9 @@ class CameraController(
         /**
          * Âge au-delà duquel une frame encore "en vol" (envoyée à MediaPipe, résultat jamais reçu)
          * est considérée comme abandonnée et son bitmap récupérable -- voir [expiredFrameTimestamps]
-         * et le commentaire de `inFlightBitmaps`. Dix à trente fois le seuil où `InferenceLoadMonitor`
-         * juge déjà la latence bout-en-bout anormale (4 × le budget d'une frame, soit ~67 à 200 ms
-         * selon le palier, 60 à 20 fps) -- un ordre de grandeur de marge, pas deux comme l'affirmait
+         * et le commentaire de `inFlightBitmaps`. Dix à quinze fois le seuil où `InferenceLoadMonitor`
+         * juge déjà la latence bout-en-bout anormale (4 × le budget d'une frame, soit ~133 à 200 ms
+         * selon le palier, 30 à 20 fps) -- un ordre de grandeur de marge, pas deux comme l'affirmait
          * la première version de ce commentaire : une frame qui n'est pas revenue après ça ne
          * reviendra plus, MediaPipe l'a jetée.
          */
@@ -122,7 +129,6 @@ class CameraController(
     // d'entrée de gamme (voir TrackingTierSelector.targetFps, jusqu'ici jamais appliqué nulle
     // part). La frame est ignorée AVANT toute allocation/rotation -- c'est là qu'est le coût réel. ---
     @Volatile private var targetFps: Int = initialTargetFps.coerceAtLeast(1)
-    @Volatile private var minFrameIntervalMs: Long = 1000L / targetFps
     private var lastAcceptedFrameElapsedMs: Long = 0L
 
     // --- Pool de bitmaps réutilisés pour éviter une allocation à chaque frame (c'était le
@@ -187,7 +193,6 @@ class CameraController(
     /** Ajuste le débit cible à chaud (ex. rétrogradation de palier en cas de throttling thermique). */
     fun setTargetFps(fps: Int) {
         targetFps = fps.coerceAtLeast(1)
-        minFrameIntervalMs = 1000L / targetFps
     }
 
     /**
@@ -217,6 +222,7 @@ class CameraController(
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setResolutionSelector(resolutionSelector)
+            .also { requestSteadyFrameRate(provider, it) }
             .build()
             .also { it.setAnalyzer(cameraExecutor) { imageProxy -> processFrame(imageProxy) } }
 
@@ -231,6 +237,25 @@ class CameraController(
             AppLog.e(TAG, "Échec de bind CameraX (analyse)", e)
             onError(context.getString(R.string.error_camera_analysis_bind_failed, e.message ?: ""))
         }
+    }
+
+    /**
+     * Demande une cadence stable à la caméra, voir [steadyFrameRate]. Posée sur l'analyse, qui reste
+     * liée en permanence, et non sur l'aperçu, retiré en mode économie d'énergie. Facultatif : en cas
+     * d'échec, la caméra garde le réglage par défaut de CameraX.
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun requestSteadyFrameRate(provider: ProcessCameraProvider, builder: ImageAnalysis.Builder) {
+        val supported = runCatching {
+            provider.getCameraInfo(CameraSelector.DEFAULT_FRONT_CAMERA).supportedFrameRateRanges.map { it.lower to it.upper }
+        }.onFailure { AppLog.w(TAG, "Cadences caméra illisibles, réglage par défaut conservé", it) }.getOrDefault(emptyList())
+        val chosen = steadyFrameRate(supported)
+        AppLog.i(TAG, "Cadence caméra demandée : $chosen (proposées : $supported)")
+        if (chosen == null) return
+        Camera2Interop.Extender(builder).setCaptureRequestOption(
+            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+            Range(chosen.first, chosen.second),
+        )
     }
 
     private fun bindPreview() {
@@ -257,7 +282,7 @@ class CameraController(
     private fun processFrame(imageProxy: ImageProxy) {
         imageProxy.use { proxy ->
             val nowElapsed = SystemClock.elapsedRealtime()
-            if (nowElapsed - lastAcceptedFrameElapsedMs < minFrameIntervalMs) {
+            if (!isFrameDue(nowElapsed - lastAcceptedFrameElapsedMs, targetFps)) {
                 // Frame ignorée pour respecter le débit cible du palier -- avant toute
                 // allocation/rotation, c'est là qu'est le coût réel sur les appareils d'entrée de
                 // gamme (voir TrackingTier).

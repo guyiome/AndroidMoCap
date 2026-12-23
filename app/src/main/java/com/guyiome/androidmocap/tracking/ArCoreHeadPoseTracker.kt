@@ -147,7 +147,6 @@ class ArCoreHeadPoseTracker(
     @Volatile private var lastKnownSurfaceHeight: Int = 0
 
     @Volatile private var targetFps: Int = initialTargetFps.coerceAtLeast(1)
-    @Volatile private var minFrameIntervalMs: Long = 1000L / targetFps
     private var lastAcceptedFrameElapsedMs: Long = 0L
 
     // Rotation (degrés, horaire) à appliquer à l'image YUV brute pour l'amener à l'orientation
@@ -263,7 +262,6 @@ class ArCoreHeadPoseTracker(
     /** Ajuste le débit cible à chaud, même principe que `CameraController.setTargetFps`. */
     fun setTargetFps(fps: Int) {
         targetFps = fps.coerceAtLeast(1)
-        minFrameIntervalMs = 1000L / targetFps
     }
 
     /**
@@ -588,7 +586,7 @@ class ArCoreHeadPoseTracker(
         }
 
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (nowElapsed - lastAcceptedFrameElapsedMs < minFrameIntervalMs) return
+        if (!isFrameDue(nowElapsed - lastAcceptedFrameElapsedMs, targetFps)) return
         lastAcceptedFrameElapsedMs = nowElapsed
 
         emitCameraImage(frame)

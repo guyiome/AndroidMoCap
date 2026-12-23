@@ -88,6 +88,7 @@ import com.guyiome.androidmocap.tracking.TierConfig
 import com.guyiome.androidmocap.tracking.next
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
+import com.guyiome.androidmocap.tracking.achievableFrameRate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -505,7 +506,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Sondage périodique du throttling thermique (voir startThermalPolling), démarré/arrêté avec le
     // cycle de vie comme deviceOrientationTracker/arCoreHeadPoseTracker ci-dessus.
     private var thermalPollingJob: Job? = null
-    // Débit nominal du palier choisi (TierConfig.targetFps) -- mémorisé pour servir de référence à
+    // Débit nominal du palier choisi, borné à celui de la caméra (achievableFrameRate) -- mémorisé pour servir de référence à
     // chaque sondage thermique (voir ThermalThrottleState.next), constant pour toute la session.
     private var nominalTargetFps: Int = 0
     private var thermalThrottleState = ThermalThrottleState.initial(nominalFps = 0)
@@ -836,8 +837,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Palier retenu : ${tierConfig.tier}" +
                 if (tierOverride != null) " (forcé manuellement)" else " (sélection automatique)",
         )
-        nominalTargetFps = tierConfig.targetFps
-        thermalThrottleState = ThermalThrottleState.initial(nominalFps = tierConfig.targetFps)
+        nominalTargetFps = achievableFrameRate(tierConfig.targetFps)
+        thermalThrottleState = ThermalThrottleState.initial(nominalFps = nominalTargetFps)
         currentTierConfig = tierConfig
         currentDebugForceGpuUnavailable = debugForceGpuUnavailable
         currentDebugForceArCoreUnavailable = debugForceArCoreUnavailable
