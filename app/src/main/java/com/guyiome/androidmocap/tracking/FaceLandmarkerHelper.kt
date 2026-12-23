@@ -6,6 +6,7 @@ import com.google.mediapipe.framework.MediaPipeException
 import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
 import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarkerResult
@@ -34,6 +35,14 @@ class FaceLandmarkerHelper(
      * vrai -- réutilise le chemin de repli CPU déjà existant dans [setup] sans le modifier.
      */
     private val forceGpuUnavailable: Boolean = false,
+    /**
+     * De combien de quarts de tour horaires tourner l'image pour que le visage y soit droit, lu à chaque image.
+     *
+     * MediaPipe trouve mal un visage couché : téléphone à l'horizontale, il le perdait et le reprenait plusieurs
+     * fois par seconde dès que la tête se tournait (73 pertes en 30 s sur un ROG Phone II, aucune une fois
+     * le sens indiqué, 23 décembre 2026). Les points et la pose restent dans le repère de l'image reçue.
+     */
+    private val uprightQuarterTurns: () -> Int = { 0 },
     private val onResult: (FaceTrackingResult) -> Unit,
     /**
      * Appelé quand une image ne sert plus, avec le timestamp passé à [detectAsync] pour elle.
@@ -85,7 +94,10 @@ class FaceLandmarkerHelper(
         }
     }
 
-    private class Frame(val image: MPImage, val timeMs: Long)
+    private class Frame(val image: MPImage, val timeMs: Long, val quarterTurns: Int)
+
+    /** Un réglage par sens d'image, voir [uprightQuarterTurns]. */
+    private val imageOptions = List(4) { ImageProcessingOptions.builder().setRotationDegrees(it * 90).build() }
 
     /**
      * Le seul fil qui utilise MediaPipe, quelle que soit la source caméra. Celle-ci prépare ainsi l'image
@@ -146,12 +158,13 @@ class FaceLandmarkerHelper(
     }
 
     /** À appeler pour chaque image caméra, depuis n'importe quel fil. Rend la main tout de suite. */
-    fun detectAsync(image: MPImage, frameTimeMs: Long) = worker.submit(Frame(image, frameTimeMs))
+    fun detectAsync(image: MPImage, frameTimeMs: Long) = worker.submit(Frame(image, frameTimeMs, uprightQuarterTurns()))
 
     /** Sur le fil de [worker]. */
     private fun detect(frame: Frame) {
         try {
-            faceLandmarker?.detectForVideo(frame.image, frame.timeMs)?.let { publish(it, frame.image) }
+            faceLandmarker?.detectForVideo(frame.image, imageOptions[frame.quarterTurns], frame.timeMs)
+                ?.let { publish(it, frame.image) }
         } catch (e: MediaPipeException) {
             onError(e.message ?: context.getString(R.string.error_mediapipe_unknown))
         } finally {

@@ -19,7 +19,11 @@ import com.guyiome.androidmocap.tracking.RotationMath
  * bouge, MediaPipe voit quand même une rotation. Voir [RotationMath.composeCalibratedEuler] pour ce qui
  * en est annulé, et pourquoi pas le reste.
  */
-class DeviceOrientationTracker(context: Context) : SensorEventListener {
+class DeviceOrientationTracker(
+    context: Context,
+    /** Rotation que la source caméra a déjà donnée à l'image, voir [RotationMath.uprightQuarterTurns]. */
+    private val imageRotation: () -> Int,
+) : SensorEventListener {
 
     companion object {
         private const val TAG = "DeviceOrientationTracker"
@@ -31,6 +35,11 @@ class DeviceOrientationTracker(context: Context) : SensorEventListener {
     /** Matrice de rotation 3x3 row-major du téléphone dans son repère propre, mise à jour en continu. */
     @Volatile
     private var rotationMatrix: FloatArray = RotationMath.IDENTITY_3X3.copyOf()
+
+    /** Voir [RotationMath.uprightQuarterTurns]. 0 (image inchangée) sans capteur ou avant sa première mesure. */
+    @Volatile
+    var uprightQuarterTurns: Int = 0
+        private set
 
     fun start() {
         val sensor = rotationSensor
@@ -59,6 +68,7 @@ class DeviceOrientationTracker(context: Context) : SensorEventListener {
         val matrix = FloatArray(9)
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
         rotationMatrix = matrix
+        uprightQuarterTurns = RotationMath.uprightQuarterTurns(matrix, imageRotation(), uprightQuarterTurns)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

@@ -1,6 +1,7 @@
 package com.guyiome.androidmocap.tracking
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.cos
 import kotlin.math.sin
@@ -87,5 +88,45 @@ class DeviceMotionCompensationTest {
     fun `l'angle prend toujours le chemin le plus court`() {
         assertEquals(20f, RotationMath.screenRollDegrees(phone(170.0), phone(-170.0)), delta)
         assertEquals(-20f, RotationMath.screenRollDegrees(phone(-170.0), phone(170.0)), delta)
+    }
+
+    /** Où pointe le haut d'une tête droite et de face dans l'image tournée de [quarterTurns] : à droite, puis en haut. */
+    private fun faceTopInTurnedImage(deviceToWorld: FloatArray, quarterTurns: Int): Pair<Float, Float> {
+        val head = headSeenByCamera(deviceToWorld, product(phone(0.0), cameraAxesInDevice))
+        val turned = product(rotation('z', -90.0 * quarterTurns), head)
+        return turned[1] to turned[4]
+    }
+
+    @Test
+    fun `l'image est tournee pour que le visage y soit droit, quelle que soit la tenue -- non-regression`() {
+        // Affichage tourné, comme sur une tablette : CameraX a déjà tourné l'image d'autant dans le sens horaire.
+        for (roll in listOf(0.0, 90.0, 180.0, -90.0)) for (recline in listOf(0.0, 40.0, -20.0)) for (image in 0..3) for (current in 0..3) {
+            val held = phone(roll, recline)
+            val turns = RotationMath.uprightQuarterTurns(held, image, current)
+            val context = "tenue $roll/$recline, image deja tournee de $image, depuis $current : $turns quarts de tour"
+            val (right, up) = faceTopInTurnedImage(held, image + turns)
+            assertTrue(context, turns in 0..3)
+            assertEquals(context, 0f, right, delta)
+            assertTrue("visage a l'envers : $context", up > 0.7f)
+        }
+    }
+
+    @Test
+    fun `une tenue entre deux ne fait pas hesiter le sens de l'image`() {
+        for (side in listOf(1, -1)) {
+            fun turns(roll: Double, current: Int) = RotationMath.uprightQuarterTurns(phone(side * roll), imageRotation = 0, current)
+            val landscape = turns(90.0, current = 0)
+            assertEquals(0, turns(50.0, current = 0))
+            assertEquals(landscape, turns(60.0, current = 0))
+            assertEquals(landscape, turns(40.0, current = landscape))
+            assertEquals(0, turns(30.0, current = landscape))
+        }
+    }
+
+    @Test
+    fun `telephone presque a plat, le sens de l'image ne change plus`() {
+        for (current in 0..3) for (roll in listOf(0.0, 90.0)) {
+            assertEquals(current, RotationMath.uprightQuarterTurns(phone(roll, recline = 85.0), imageRotation = 0, current))
+        }
     }
 }

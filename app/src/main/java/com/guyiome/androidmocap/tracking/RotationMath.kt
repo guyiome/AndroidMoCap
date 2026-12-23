@@ -126,6 +126,25 @@ object RotationMath {
         return if (Math.hypot(x, y) < MIN_VERTICAL_IN_SCREEN) null else Math.atan2(x, y)
     }
 
+    /** Écart avec la tenue en cours, en degrés, pour passer à une autre : 45, plus une marge contre les allers-retours. */
+    private const val QUARTER_TURN_SWITCH_DEGREES = 55.0
+
+    /**
+     * De combien de quarts de tour horaires (0 à 3) tourner l'image de la caméra avant pour que le visage y soit
+     * droit, téléphone tenu selon [deviceToWorld]. L'app reste en portrait : téléphone à l'horizontale, il y
+     * arrive couché. [current] est gardé tant que la tenue n'a pas franchement changé, ou téléphone presque à plat.
+     *
+     * [imageRotation] (`Surface.ROTATION_*`) : ce dont CameraX a déjà tourné l'image pour suivre l'affichage. 0 sur un
+     * téléphone en plein écran, mais pas en écran partagé, ni sur une tablette : Android y ignore le portrait imposé.
+     */
+    fun uprightQuarterTurns(deviceToWorld: FloatArray, imageRotation: Int, current: Int): Int {
+        val upright = uprightAngleInScreen(deviceToWorld) ?: return current
+        val degrees = Math.toDegrees(upright) - imageRotation * 90.0
+        val fromCurrent = Math.IEEEremainder(degrees - current * 90.0, 360.0)
+        if (Math.abs(fromCurrent) <= QUARTER_TURN_SWITCH_DEGREES) return current
+        return Math.floorMod(Math.round(degrees / 90.0).toInt(), 4)
+    }
+
     /**
      * Combine en un seul appel testable les étapes faites à chaque frame dans
      * [com.guyiome.androidmocap.ui.MainViewModel.handleTrackingResult] : annuler la rotation du téléphone

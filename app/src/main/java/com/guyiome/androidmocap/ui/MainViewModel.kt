@@ -351,16 +351,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val ROTATION_DIAGNOSTIC_LOGGING = false
         private const val ROTATION_DIAG_TAG = "RotationDiag"
 
-        // Diagnostic ponctuel (12 août 2026) : pose de tête complète
-        // + échantillon de blendshapes, pour comparer la variance entre une tenue immobile en
-        // portrait et en paysage. **Conclu** : la rotation caméra fixe (SENSOR_ORIENTATION, jamais
-        // recalculée selon la tenue physique) n'est PAS en cause -- le vrai souci était une
-        // référence de calibrage de pose de tête restée en portrait pendant que le téléphone passait
-        // en paysage (roll mesuré 98,7°±147,5° avant recalibrage en paysage, 1,05°±2,88° après,
-        // contre -0,12°±1,0° en portrait -- recalibrer suffit, aucun changement de code nécessaire
-        // côté rotation caméra). Repassé à `false`, gardé au cas où un diagnostic similaire (pose/
-        // blendshapes en tenue immobile) redevienne utile plus tard -- même discipline que
-        // ROTATION_DIAGNOSTIC_LOGGING ci-dessus.
+        // Diagnostic ponctuel (12 août 2026) : pose de tête complète + échantillon de blendshapes, pour
+        // comparer une tenue immobile en portrait et en paysage. Sa conclusion d'alors (« recalibrer
+        // suffit, la rotation de l'image n'est pas en cause ») était fausse, voir le 23 décembre 2026 : la
+        // compensation du téléphone doublait sa rotation (RotationMath.composeCalibratedEuler), et
+        // MediaPipe trouve mal un visage couché (RotationMath.uprightQuarterTurns). Repassé à `false`,
+        // gardé au cas où un diagnostic similaire (pose/blendshapes en tenue immobile) redevienne utile.
         private const val ROTATION_QUALITY_DIAGNOSTIC_LOGGING = false
         private const val ROTATION_QUALITY_DIAG_TAG = "RotationQualityDiag"
 
@@ -880,6 +876,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             context = context,
             tierConfig = tierConfig,
             forceGpuUnavailable = debugForceGpuUnavailable,
+            uprightQuarterTurns = { deviceOrientationTracker?.uprightQuarterTurns ?: 0 },
             onResult = ::handleTrackingResult,
             // Signal de "frame terminé" (voir FaceLandmarkerHelper.onFrameProcessed) -- permet à la
             // source caméra active (CameraController OU ArCoreHeadPoseTracker, jamais les deux) de savoir quand
@@ -1005,7 +1002,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Reconstruit à chaque rebind (contrairement à arCoreHeadPoseTracker) : pas de contrainte
         // GLSurfaceView ici, et l'ancien était de toute façon déjà arrêté par l'observer précédent
         // sur l'ancien lifecycleOwner (ON_STOP, lors de la destruction de l'ancienne Activity).
-        val tracker = DeviceOrientationTracker(context)
+        val tracker = DeviceOrientationTracker(context, imageRotation = { cameraController?.imageRotation ?: 0 })
         deviceOrientationTracker = tracker
         lifecycleOwner.lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {

@@ -8,6 +8,7 @@ import android.hardware.camera2.CaptureRequest
 import android.os.SystemClock
 import android.util.Range
 import android.util.Size
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -97,6 +98,10 @@ class CameraController(
     private var imageAnalysis: ImageAnalysis? = null
     private var previewUseCase: Preview? = null
     private var previewEnabled: Boolean = true
+
+    /** Ce dont CameraX a tourné l'image pour suivre l'affichage (`Surface.ROTATION_*`) : 0 en portrait. */
+    val imageRotation: Int
+        get() = imageAnalysis?.targetRotation ?: Surface.ROTATION_0
 
     // --- Débit cible (palier) : évite de traiter plus de frames que nécessaire sur les appareils
     // d'entrée de gamme (voir TrackingTierSelector.targetFps, jusqu'ici jamais appliqué nulle
