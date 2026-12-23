@@ -51,6 +51,9 @@ class FaceLandmarkerHelper(
         /** Doit être téléchargé manuellement et placé dans app/src/main/assets -- voir le README. */
         private const val MODEL_ASSET_PATH = "face_landmarker.task"
 
+        /** Nom de son fichier dans le cache GPU, voir [gpuOptionsWithKernelCache]. */
+        private const val KERNEL_CACHE_NAME = "face_landmarker"
+
         /**
          * Le regard des yeux (direction du globe oculaire) n'est pas fourni directement par
          * MediaPipe -- seuls les blendshapes eyeLookUp/Down/In/Out (intensité 0-1) le sont. On les
@@ -98,7 +101,9 @@ class FaceLandmarkerHelper(
 
     fun setup() {
         if (tierConfig.preferGpuDelegate && !forceGpuUnavailable) {
-            val gpuOk = tryCreateLandmarker(Delegate.GPU)
+            // Second essai sans le cache : MediaPipe refuse le GPU s'il ne peut pas écrire son fichier.
+            val gpuOk = tryCreateLandmarker(Delegate.GPU, gpuOptionsWithKernelCache(context, KERNEL_CACHE_NAME)) ||
+                tryCreateLandmarker(Delegate.GPU)
             if (gpuOk) {
                 activeDelegateIsGpu = true
                 return
@@ -112,11 +117,12 @@ class FaceLandmarkerHelper(
         }
     }
 
-    private fun tryCreateLandmarker(delegate: Delegate): Boolean {
+    private fun tryCreateLandmarker(delegate: Delegate, gpuOptions: BaseOptions.DelegateOptions? = null): Boolean {
         return try {
             val baseOptions = BaseOptions.builder()
                 .setModelAssetPath(MODEL_ASSET_PATH)
                 .setDelegate(delegate)
+                .apply { if (gpuOptions != null) setDelegateOptions(gpuOptions) }
                 .build()
 
             val options = FaceLandmarker.FaceLandmarkerOptions.builder()
@@ -134,7 +140,7 @@ class FaceLandmarkerHelper(
             faceLandmarker = FaceLandmarker.createFromOptions(context, options)
             true
         } catch (e: Exception) {
-            AppLog.e(TAG, "Échec de création du FaceLandmarker avec delegate=$delegate", e)
+            AppLog.e(TAG, "Échec de création du FaceLandmarker avec delegate=$delegate, cache=${gpuOptions != null}", e)
             false
         }
     }

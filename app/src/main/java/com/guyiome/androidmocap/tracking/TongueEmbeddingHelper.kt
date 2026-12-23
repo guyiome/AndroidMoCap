@@ -40,6 +40,9 @@ class TongueEmbeddingHelper(
 
         /** Doit être téléchargé manuellement et placé dans app/src/main/assets -- voir le README. */
         private const val MODEL_ASSET_PATH = "image_embedder.tflite"
+
+        /** Nom de son fichier dans le cache GPU, voir [gpuOptionsWithKernelCache]. */
+        private const val KERNEL_CACHE_NAME = "image_embedder"
     }
 
     private var imageEmbedder: ImageEmbedder? = null
@@ -59,7 +62,9 @@ class TongueEmbeddingHelper(
      */
     fun setup(): Boolean {
         if (tierConfig.preferGpuDelegate && !forceGpuUnavailable) {
-            val gpuOk = tryCreateEmbedder(Delegate.GPU)
+            // Second essai sans le cache, même raison que dans FaceLandmarkerHelper.setup().
+            val gpuOk = tryCreateEmbedder(Delegate.GPU, gpuOptionsWithKernelCache(context, KERNEL_CACHE_NAME)) ||
+                tryCreateEmbedder(Delegate.GPU)
             if (gpuOk) {
                 activeDelegateIsGpu = true
                 return true
@@ -74,11 +79,12 @@ class TongueEmbeddingHelper(
         return cpuOk
     }
 
-    private fun tryCreateEmbedder(delegate: Delegate): Boolean {
+    private fun tryCreateEmbedder(delegate: Delegate, gpuOptions: BaseOptions.DelegateOptions? = null): Boolean {
         return try {
             val baseOptions = BaseOptions.builder()
                 .setModelAssetPath(MODEL_ASSET_PATH)
                 .setDelegate(delegate)
+                .apply { if (gpuOptions != null) setDelegateOptions(gpuOptions) }
                 .build()
 
             val options = ImageEmbedder.ImageEmbedderOptions.builder()
@@ -97,7 +103,7 @@ class TongueEmbeddingHelper(
             imageEmbedder = ImageEmbedder.createFromOptions(context, options)
             true
         } catch (e: Exception) {
-            AppLog.e(TAG, "Échec de création de l'ImageEmbedder avec delegate=$delegate", e)
+            AppLog.e(TAG, "Échec de création de l'ImageEmbedder avec delegate=$delegate, cache=${gpuOptions != null}", e)
             false
         }
     }
