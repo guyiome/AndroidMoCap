@@ -679,17 +679,26 @@ class ArCoreHeadPoseTracker(
         val uBytes = uPlane.buffer.toByteArray()
         val vBytes = vPlane.buffer.toByteArray()
 
+        // Lus une seule fois, hors des boucles : l'Image vient d'ARCore, et chacun de ces accès
+        // passe par du code natif. Relus à chaque pixel (deux fois), ils coûtaient plus de
+        // 600 000 appels natifs par image 640x480 -- l'essentiel du temps de conversion.
+        val yRowStride = yPlane.rowStride
+        val uRowStride = uPlane.rowStride
+        val vRowStride = vPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+        val vPixelStride = vPlane.pixelStride
+
         val pixels = IntArray(width * height)
         for (row in 0 until height) {
-            val yRowOffset = row * yPlane.rowStride
+            val yRowOffset = row * yRowStride
             val uvRow = row / 2
-            val uRowOffset = uvRow * uPlane.rowStride
-            val vRowOffset = uvRow * vPlane.rowStride
+            val uRowOffset = uvRow * uRowStride
+            val vRowOffset = uvRow * vRowStride
             for (col in 0 until width) {
                 val y = yBytes[yRowOffset + col].toInt() and 0xFF
                 val uvCol = col / 2
-                val u = (uBytes[uRowOffset + uvCol * uPlane.pixelStride].toInt() and 0xFF) - 128
-                val v = (vBytes[vRowOffset + uvCol * vPlane.pixelStride].toInt() and 0xFF) - 128
+                val u = (uBytes[uRowOffset + uvCol * uPixelStride].toInt() and 0xFF) - 128
+                val v = (vBytes[vRowOffset + uvCol * vPixelStride].toInt() and 0xFF) - 128
 
                 val r = (y + 1.370705f * v).toInt().coerceIn(0, 255)
                 val g = (y - 0.337633f * u - 0.698001f * v).toInt().coerceIn(0, 255)
