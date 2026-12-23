@@ -165,6 +165,7 @@ data class MainUiState(
     val vtsTargetLabel: String = "",
     val vtsConnectionState: VTubeStudioConnectionState = VTubeStudioConnectionState.Disconnected,
     val savedVtsHost: String = "",
+    val savedVtsPort: Int = VTubeStudioSender.DEFAULT_PORT,
     // Traduction VBridger -> paramètres par défaut VTS -- voir VBridgerFormulas.kt.
     val vtsUseVBridgerTranslation: Boolean = false,
     // Calibration : pose de tête courante prise comme "zéro" pour compenser un téléphone
@@ -536,6 +537,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             connectionSettingsStore.vtsHost.collect { host ->
                 _uiState.update { it.copy(savedVtsHost = host ?: "") }
             }
+        }
+        viewModelScope.launch {
+            connectionSettingsStore.vtsPort.collect { port -> _uiState.update { it.copy(savedVtsPort = port) } }
         }
         viewModelScope.launch {
             connectionSettingsStore.vtsAuthToken.collect { token -> savedVtsAuthToken = token }
@@ -1951,7 +1955,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val message = getApplication<Application>().getString(R.string.error_vts_ip_missing)
                         _uiState.update { it.copy(errorMessage = message) }
                     } else {
-                        connectVtsTarget(host)
+                        connectVtsTarget(host, _uiState.value.savedVtsPort)
                     }
                 }
             }
@@ -2034,7 +2038,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * [connectVmcTarget] -- VMC n'a pas de poignée de main, VTube Studio si (socket, popup
      * d'autorisation utilisateur, création des paramètres).
      */
-    fun connectVtsTarget(hostText: String, port: Int = VTubeStudioSender.DEFAULT_PORT) {
+    fun connectVtsTarget(hostText: String, port: Int) {
         if (!ensureLocalNetworkPermission { connectVtsTarget(hostText, port) }) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -2063,7 +2067,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
                 _uiState.update { it.copy(vtsTargetLabel = "$hostText:$port", errorMessage = null) }
-                connectionSettingsStore.setVtsHost(hostText)
+                connectionSettingsStore.setVtsTarget(hostText, port)
             } catch (e: Exception) {
                 val message = getApplication<Application>().getString(R.string.error_vts_invalid_address, hostText)
                 _uiState.update { it.copy(errorMessage = message) }
