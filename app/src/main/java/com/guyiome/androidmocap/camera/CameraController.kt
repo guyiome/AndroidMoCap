@@ -414,7 +414,9 @@ class CameraController(
     }
 
     fun stop() {
-        cameraProvider?.unbindAll()
+        // Seulement ses propres usages : unbindAll() couperait aussi la caméra d'une app relancée avant que
+        // l'ancienne instance ait fini de se fermer, sans aucune erreur (vu sur un RedMagic 11 Pro).
+        cameraProvider?.unbind(imageAnalysis, previewUseCase)
         cameraExecutor.shutdown()
         // Remis à null (relecture globale du 7 août 2026) : sans ça, bindImageAnalysis()/
         // bindPreview() no-opaient silencieusement sur ces références encore non-null si start()
