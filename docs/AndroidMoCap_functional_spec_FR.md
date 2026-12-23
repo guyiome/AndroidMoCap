@@ -19,8 +19,9 @@ facial, en alternative aux solutions iOS (iFacialMocap, FaceMotion3D) qui béné
 de profondeur dédié (TrueDepth) absent des téléphones Android.
 
 **Ce que l'app n'est pas** : ni un afficheur d'avatar (contrairement à VTube Studio Android), ni un
-service cloud (tout le traitement et l'échange de données reste local à l'appareil et au réseau
-Wi-Fi local), ni une app store-first (distribution actuelle uniquement via GitHub Releases).
+service cloud (tout le traitement se fait sur l'appareil, et les données de suivi ne partent que
+vers le PC choisi, sur le réseau Wi-Fi local), ni une app store-first (distribution actuelle
+uniquement via GitHub Releases).
 
 ## 2. Cas d'usage principal
 
@@ -34,27 +35,32 @@ l'avatar affiché côté PC qui sert de retour visuel.
 
 ### 3.1 Capture et tracking
 
-- Sélection automatique du meilleur pipeline disponible selon l'appareil (palier `COMPATIBLE`,
-  `STANDARD` ou `OPTIMAL`), basée sur le support ARCore, la classe de performance officielle
-  Android, le nombre de cœurs CPU et la RAM totale -- aucune configuration manuelle requise.
-  Repli automatique du délégué GPU vers CPU si l'initialisation GPU échoue. Au palier `OPTIMAL`,
-  la pose de tête vient d'ARCore Augmented Faces plutôt que de MediaPipe (les blendshapes restent
-  toujours calculés par MediaPipe) -- repli automatique et silencieux sur le palier `STANDARD` si
-  ARCore s'avère indisponible à l'usage malgré un appareil qui le supporte a priori.
+- Sélection automatique du meilleur pipeline disponible selon l'appareil, entre deux paliers :
+  `STANDARD` pour les appareils haut de gamme (MediaPipe sur GPU, 30 images par seconde) et
+  `COMPATIBLE` pour tous les autres (sur processeur, 20 images par seconde visées -- 15 en pratique
+  avec une caméra régulière à 30). Le choix se base sur la classe de performance officielle Android
+  ou, si l'appareil n'en déclare pas, sur le nombre de cœurs CPU et la RAM totale -- aucune
+  configuration manuelle requise. Repli automatique du délégué GPU vers CPU si l'initialisation GPU
+  échoue.
 - Calcul de 52 blendshapes au format ARKit à partir de la caméra frontale (MediaPipe Face
   Landmarker). Deux blendshapes (`tongueOut`, `cheekPuff`) ne sont pas restitués de façon fiable
   par ce modèle -- limitation du modèle lui-même, pas un bug de l'app. `tongueOut` bénéficie d'une
   détection expérimentale alternative (voir ci-dessous) ; `cheekPuff` reste sans mitigation.
 - **Détection expérimentale de la langue tirée** (`tongueOut`) -- cascade dédiée (porte d'ouverture
-  de bouche → comparaison à une calibration personnelle par embedding), activable dans
-  "Fonctionnalités expérimentales" (§3.4). Une fois la calibration personnelle
-  effectuée, la valeur est envoyée aux protocoles réseau (§3.3), pas seulement affichée localement
-  -- rangée en "Expérimental" du fait d'un risque résiduel de faux positif isolé.
+  de bouche → classement de l'image de la bouche par un petit modèle appris lors d'une calibration
+  personnelle), activable dans "Fonctionnalités expérimentales" (§3.4). La calibration enregistre
+  trois poses : langue dehors, langue rentrée, puis bouche grande ouverte. Elle est à refaire dès
+  que le téléphone a bougé, sans quoi la langue risque de ne plus être détectée ; les calibrations
+  des versions précédentes sont ignorées. Une fois la calibration effectuée, la valeur est envoyée
+  aux protocoles réseau (§3.3), pas seulement affichée localement -- rangée en "Expérimental" du
+  fait d'un risque résiduel de faux positif isolé.
 - Estimation de la direction du regard (par œil, pitch/yaw) reconstruite à partir des blendshapes
   directionnels (`eyeLookUp/Down/In/OutLeft/Right`), MediaPipe ne fournissant pas cette donnée
   nativement.
 - Estimation de la rotation de la tête à partir de la matrice de transformation faciale fournie par
-  MediaPipe.
+  MediaPipe, téléphone en portrait ou en paysage. Si le téléphone tourne lui-même comme un volant
+  après le calibrage, ce mouvement est annulé ; s'il bascule ou pivote, il faut recalibrer la pose
+  neutre.
 - Overlay optionnel (désactivé par défaut) du mesh de tracking complet (478 points) superposé à
   l'aperçu caméra, à but de diagnostic visuel.
 
@@ -75,7 +81,8 @@ Trois protocoles de sortie, mutuellement exclusifs (un seul actif à la fois, ch
 réglages) :
 
 - **VMC/OSC** -- destiné à Blender, Unity (pas VTube Studio, qui ne reçoit pas ce protocole en
-  entrée). L'app envoie les données vers une IP/port PC saisis manuellement dans les réglages.
+  entrée). L'app envoie les données vers une IP de PC saisie manuellement dans les réglages,
+  toujours sur le port 39539.
 - **Protocole compatible iFacialMocap/UDP** -- destiné à VBridger. Affiché "UDP / VBridger" dans
   l'interface (le nom "iFacialMocap" reste en mention secondaire pour rester trouvable par qui
   cherche ce terme précis, mais l'app ne se connecte pas à cette application tierce, elle implémente
@@ -83,7 +90,7 @@ réglages) :
   connecter, à partir de l'IP du téléphone affichée dans les réglages -- aucune saisie manuelle côté
   téléphone pour ce chemin.
 - **API Plugin VTube Studio** -- intégration directe, en contournant VMC/OSC que VTube Studio ne
-  reçoit pas. IP/port (8001 par défaut) saisis manuellement, comme pour VMC. Popup d'autorisation à
+  reçoit pas. IP et port (8001 par défaut) saisis manuellement. Popup d'autorisation à
   accepter dans VTube Studio à la première connexion (jeton ensuite mémorisé, avec nouvelle demande
   automatique s'il est révoqué entre-temps, plus un bouton "Oublier le jeton" en secours). Par
   défaut, l'app envoie les 52 blendshapes ARKit bruts en paramètres personnalisés, à mapper une fois
@@ -101,8 +108,11 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
 
 - **Écran de chargement au démarrage** : bref écran (logo de l'app, message "Chargement", barre de
   progression indéterminée) affiché pendant l'initialisation du pipeline de tracking (choix du
-  palier, chargement du modèle MediaPipe, préparation de la caméra) -- généralement assez rapide sur
-  un appareil récent pour que l'animation de la barre ne soit même pas perceptible.
+  palier, chargement du modèle MediaPipe, préparation de la caméra). Au premier lancement après une
+  installation ou une mise à jour, le modèle peut mettre plusieurs secondes à se charger (environ 4
+  sur un ROG Phone II), le temps de compiler ses programmes pour le GPU ; ils sont ensuite gardés en
+  cache, et les lancements suivants sont bien plus rapides (une demi-seconde environ sur le même
+  téléphone).
 - **Bandeau HUD minimal**, affiché en permanence sur l'aperçu caméra plein écran : indicateur de
   détection du visage, bouton connexion/déconnexion, bouton de calibrage (avec anneau de compte à
   rebours), accès aux réglages. Chaque icône pivote sur elle-même pour rester lisible quel que soit
@@ -118,20 +128,22 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
   fusionnés en une seule catégorie puisque les deux servent surtout au dépannage).
 - **Mode miroir** (catégorie Affichage, activé par défaut) : mirrore ensemble l'orientation de tête,
   le regard et tous les blendshapes gauche/droite, cohérent avec l'aperçu caméra toujours mirroré --
-  tourner la tête à droite fait bouger le côté droit de l'avatar, comme se regarder dans un miroir.
-  Désactivé, envoie l'anatomie réelle à la place (tourner la tête à droite fait bouger le côté droit
-  réel de l'avatar).
+  tourner la tête à droite fait tourner l'avatar vers la droite de l'écran, comme se regarder dans
+  un miroir. Désactivé, envoie l'anatomie réelle à la place (tourner la tête à droite fait tourner
+  l'avatar vers sa propre droite).
 - **Écran de sélection des blendshapes affichés** : catalogue complet des 52 blendshapes ARKit,
   groupés par catégorie (sourcils, yeux, joues, nez, mâchoire, bouche, langue), avec recherche, plus
   un bouton "Tout désélectionner". Affiche la valeur en direct de chaque blendshape coché sur l'écran
   principal. Icône d'avertissement discrète à côté des blendshapes connus pour être mal restitués par
   MediaPipe (`jawForward`, `jawLeft`, `jawRight`, `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`)
   -- informatif, n'empêche pas la sélection. Non conservée d'une session à l'autre par défaut, mais
-  persistance activable dans ce même écran.
+  persistance activable dans ce même écran. Chaque blendshape a aussi un curseur de poids (×0,5 à
+  ×2, toujours mémorisé), appliqué à la valeur affichée et envoyée, qu'il soit coché ou non (sans
+  effet sur `tongueOut`) ; un bouton "Réinitialiser" les remet tous à ×1.
 - **Navigation** : chaque écran superposé (réglages et ses 6 catégories, sélection des blendshapes)
   se ferme via une flèche retour standard, le bouton retour matériel, ou le geste de balayage
   système (predictive back, Android 13+) -- les trois déclenchent la même action.
-- **Langue** : interface disponible en français (défaut) et anglais. Deux façons de la choisir :
+- **Langue** : français si le système est en français, anglais sinon. Deux façons de la changer :
   le sélecteur système par app (réglages Android, Android 13+ seulement), ou un sélecteur **dans
   l'app** (Confort > "Langue de l'app" -- "Suivre le système" / "Français" / "English"),
   qui fonctionne sur toutes les versions d'Android et mémorise le choix automatiquement d'un
@@ -155,14 +167,19 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
 ### 3.6 Distribution
 
 Distribution en dehors du Play Store, via GitHub Releases (APK signé, publié automatiquement à
-chaque tag de version). Pas de vérification de mise à jour intégrée à l'app.
+chaque tag de version). Vérification de mise à jour semi-automatique : au lancement, une fois par
+jour au plus sauf si le dernier essai a échoué, l'app compare sa version à la dernière Release
+GitHub. S'il en existe une plus récente, une icône du bandeau HUD en ouvre la page -- pas
+d'installation silencieuse. Les versions beta ne sont jamais signalées.
 
 ## 4. Contraintes fonctionnelles transverses
 
 - **Vie privée / réseau** : aucune communication autre que le flux volontaire vers la cible choisie
-  par l'utilisateur, sur le réseau local -- pas de télémétrie, pas de service tiers. Garanti et pas
-  seulement voulu : la dépendance MediaPipe embarque le transport de télémétrie de Google, dont
-  l'app désenregistre le backend dans le manifeste, de sorte que rien ne puisse partir.
+  par l'utilisateur, sur le réseau local, et la vérification de mise à jour (§3.6), où GitHub voit
+  l'adresse IP publique de l'utilisateur mais rien d'autre sur lui -- pas de télémétrie, pas d'autre
+  service tiers. L'absence de télémétrie est garantie et pas seulement voulue : la dépendance
+  MediaPipe embarque le transport de télémétrie de Google, dont l'app désenregistre le backend dans
+  le manifeste, de sorte que rien ne puisse partir.
 - **Matériel requis** : un appareil physique avec caméra frontale ; l'émulateur Android ne fournit
   pas de flux caméra exploitable pour le tracking.
 - **Version Android minimale** : Android 11 (API 30). À partir d'**Android 17 (API 37)**, l'accès
@@ -180,7 +197,6 @@ chaque tag de version). Pas de vérification de mise à jour intégrée à l'app
   transmettre des données de mocap à des logiciels VTuber (Blender, Unity, VSeeFace... -- pas VTube
   Studio, qui utilise sa propre API Plugin, voir §3.3).
 - **Palier de tracking** : niveau de pipeline choisi automatiquement selon les capacités de
-  l'appareil (`COMPATIBLE` < `STANDARD` < `OPTIMAL`), déterminant le délégué (CPU/GPU), le débit
-  cible et la source de pose de tête utilisée.
+  l'appareil (`COMPATIBLE` < `STANDARD`), déterminant le délégué (CPU/GPU) et le débit cible.
 - **Perfect Sync** : convention (issue de VSeeFace/VBridger) désignant un rig d'avatar capable
   d'exploiter l'intégralité des 52 blendshapes ARKit, au-delà des expressions basiques.

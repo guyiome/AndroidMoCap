@@ -17,14 +17,14 @@ Projet personnel, développé et maintenu par une seule personne, en évolution 
 
 ## Fonctionnalités
 
-- **Sélection automatique du meilleur pipeline** selon les capacités de l'appareil (GPU/CPU, RAM,
-  cœurs, support ARCore) -- rien à configurer, l'app s'adapte du haut de gamme à l'entrée de gamme,
-  avec repli automatique GPU → CPU si le délégué GPU échoue.
+- **Sélection automatique du meilleur pipeline** selon les capacités de l'appareil (classe de
+  performance Android, RAM, cœurs CPU) -- rien à configurer, l'app s'adapte du haut de gamme (GPU)
+  à l'entrée de gamme (CPU), avec repli automatique GPU → CPU si le délégué GPU échoue.
 - **52 blendshapes ARKit** via MediaPipe Face Landmarker, plus une estimation de la direction du
   regard (non fournie nativement par MediaPipe, reconstruite à partir des blendshapes oculaires).
-- **Triple sortie réseau, toutes confirmées fonctionnelles sur device** : protocole VMC/OSC
-  (Blender, Unity), protocole iFacialMocap/UDP (VBridger), et intégration directe VTube Studio via
-  son API Plugin propriétaire (VTube Studio ne reçoit pas VMC/OSC en entrée).
+- **Triple sortie réseau** : protocole VMC/OSC (Blender, Unity), protocole iFacialMocap/UDP
+  (VBridger), et intégration directe VTube Studio via son API Plugin propriétaire (VTube Studio ne
+  reçoit pas VMC/OSC en entrée).
 - **Calibrage de pose neutre** à la demande, avec compte à rebours.
 - HUD minimal et lisible quelle que soit l'orientation du téléphone, réglages détaillés (sélection
   des blendshapes affichés, seuil de batterie faible, mode économie d'énergie, overlay de debug du
@@ -36,9 +36,6 @@ Projet personnel, développé et maintenu par une seule personne, en évolution 
 - **Mode économie d'énergie** : assombrit l'écran et coupe l'aperçu caméra après inactivité sans
   interrompre le tracking ni l'envoi -- pensé pour les sessions de stream longues, téléphone posé
   loin de l'utilisateur.
-
-À l'étude, pas encore implémenté : détection expérimentale de la langue tirée et des joues gonflées
-(blendshapes que MediaPipe ne restitue pas de façon fiable), voir la feuille de route plus bas.
 
 ## Prérequis
 
@@ -58,32 +55,33 @@ ponctuellement dans les réglages au moment de l'installation.
 
 ## Connexion côté PC
 
-**Blender / Unity** : utiliser un addon/package compatible VMC, configuré pour écouter sur le même
-port (`39539` par défaut, modifiable côté app).
+**Blender / Unity** : utiliser un addon/package compatible VMC, configuré pour écouter sur le port
+`39539`, celui vers lequel l'app envoie (il ne se change pas dans l'app).
 
 **VTube Studio** : ne reçoit pas VMC/OSC nativement -- pas d'option de ce genre dans ses réglages.
 L'app propose une intégration directe via l'API Plugin propriétaire de VTube Studio (choisir
 "VTube Studio" dans les réglages de connexion, IP du PC + port 8001 par défaut) : un popup
 d'autorisation apparaît dans VTube Studio à la première connexion, puis les paramètres créés
 doivent être mappés une fois dans l'éditeur de paramètres de VTube Studio pour animer le modèle.
-Confirmé fonctionnel sur device.
 
-**VBridger** : sélectionner le protocole iFacialMocap dans les réglages de l'app, puis suivre les
-instructions VBridger en pointant vers l'IP affichée sur le téléphone -- c'est VBridger qui vient se
-connecter à l'app, aucune IP à saisir côté téléphone pour ce chemin.
+**VBridger** : sélectionner "UDP / VBridger" (protocole iFacialMocap) dans les réglages de l'app,
+puis suivre les instructions VBridger en pointant vers l'IP affichée sur le téléphone -- c'est
+VBridger qui vient se connecter à l'app, aucune IP à saisir côté téléphone pour ce chemin.
 
 ## Vie privée et réseau
 
-L'app ne communique qu'avec la cible choisie dans les réglages, sur le réseau local -- aucun
-service tiers, aucune télémétrie, aucune donnée envoyée en dehors de ce flux volontaire vers le
-PC receveur.
+L'app ne communique qu'avec la cible choisie dans les réglages, sur le réseau local -- aucune
+télémétrie, aucune donnée envoyée en dehors de ce flux volontaire vers le PC receveur. Une
+exception : la vérification de mise à jour. Au lancement, une fois par jour au plus sauf si le
+dernier essai a échoué, l'app demande à GitHub le numéro de la dernière version. GitHub voit alors
+ton adresse IP publique, comme n'importe quel site web, et rien d'autre sur toi.
 
-C'est garanti et pas seulement voulu : la dépendance MediaPipe embarque le transport de télémétrie
-de Google, et l'app en désenregistre explicitement le backend dans le manifeste, de sorte que rien
-ne puisse partir. Voir la spécification technique pour le mécanisme.
+L'absence de télémétrie est garantie et pas seulement voulue : la dépendance MediaPipe embarque le
+transport de télémétrie de Google, et l'app en désenregistre explicitement le backend dans le
+manifeste, de sorte que rien ne puisse partir. Voir la spécification technique pour le mécanisme.
 
 **Logs** : conservés localement (fichier privé à l'app, jamais transmis automatiquement), niveau
-"Erreur" par défaut, réglable dans Réglages > Journalisation. Peuvent contenir des informations
+"Erreur" par défaut, réglable dans Réglages > Avancé. Peuvent contenir des informations
 techniques (erreurs, statut de connexion) et l'adresse IP locale configurée -- jamais de données de
 suivi du visage. Les adresses IP sont masquées automatiquement en dehors des builds de
 développement. Un bouton "Partager les logs" permet d'envoyer ce fichier (ex. pour signaler un
@@ -102,7 +100,7 @@ problème) -- entièrement à l'initiative de l'utilisateur, qui choisit la dest
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`.
      L'app compile et fonctionne normalement sans -- seule cette fonctionnalité expérimentale en a besoin.
 2. Ouvrir le dossier dans Android Studio (`File > Open`). Le premier sync Gradle télécharge AGP,
-   Kotlin et les dépendances ARCore/CameraX/MediaPipe/JavaOSC/nv-websocket-client/kotlinx.serialization
+   Kotlin et les dépendances CameraX/MediaPipe/JavaOSC/nv-websocket-client/kotlinx.serialization
    listées dans `gradle/libs.versions.toml`.
 3. Builder et lancer sur un **appareil physique** (voir Prérequis) -- pas d'émulateur possible pour
    tester le tracking.
@@ -112,7 +110,7 @@ problème) -- entièrement à l'initiative de l'utilisateur, qui choisit la dest
 ```
 app/src/main/java/com/guyiome/androidmocap/
   MainActivity.kt              Permission caméra + point d'entrée Compose
-  capabilities/                Détection des capacités de l'appareil (ARCore, GPU, RAM, thermal)
+  capabilities/                Détection des capacités de l'appareil (classe de performance, CPU, RAM, thermal)
   tracking/                    Sélection de palier + wrapper MediaPipe Face Landmarker + maths de rotation
   camera/                      Pilotage CameraX (caméra frontale -> MPImage, pool de bitmaps)
   sensors/                     Orientation du téléphone, icônes HUD, batterie

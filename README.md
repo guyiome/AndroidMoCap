@@ -16,9 +16,9 @@ Personal project, developed and maintained by a single person, in active develop
 
 ## Features
 
-- **Automatic best-pipeline selection** based on device capabilities (GPU/CPU, RAM, cores, ARCore
-  support) -- nothing to configure, the app adapts from high-end to entry-level, with automatic
-  GPU → CPU fallback if the GPU delegate fails.
+- **Automatic best-pipeline selection** based on device capabilities (Android performance class,
+  RAM, CPU cores) -- nothing to configure, the app adapts from high-end (GPU) to entry-level (CPU),
+  with automatic GPU → CPU fallback if the GPU delegate fails.
 - **52 ARKit blendshapes** via MediaPipe Face Landmarker, plus gaze-direction estimation (not
   natively provided by MediaPipe, reconstructed from eye blendshapes).
 - **Triple network output**: VMC/OSC protocol (Blender, Unity), iFacialMocap/UDP protocol
@@ -53,8 +53,8 @@ settings during installation.
 
 ## PC-side connection
 
-**Blender / Unity**: use a VMC-compatible addon/package, configured to listen on the same port
-(`39539` by default, configurable on the app side).
+**Blender / Unity**: use a VMC-compatible addon/package, configured to listen on port `39539`, the
+one the app sends to (it can't be changed in the app).
 
 **VTube Studio**: doesn't accept VMC/OSC natively -- no setting of that kind in its options. The app
 offers direct integration via VTube Studio's proprietary Plugin API (choose "VTube Studio" in the
@@ -62,21 +62,24 @@ connection settings, PC IP + port 8001 by default): an authorization popup appea
 on first connection, then the created parameters must be mapped once in VTube Studio's parameter
 editor to animate the model.
 
-**VBridger**: select the iFacialMocap protocol in the app's settings, then follow VBridger's
-instructions pointing to the IP shown on the phone -- it's VBridger that connects in to the app, no
-IP to enter on the phone side for this path.
+**VBridger**: select "UDP / VBridger" (iFacialMocap protocol) in the app's settings, then follow
+VBridger's instructions pointing to the IP shown on the phone -- it's VBridger that connects in to
+the app, no IP to enter on the phone side for this path.
 
 ## Privacy and network
 
-The app only communicates with the target chosen in settings, on the local network -- no
-third-party service, no telemetry, no data sent outside this voluntary stream to the receiving PC.
+The app only communicates with the target chosen in settings, on the local network -- no telemetry,
+no data sent outside this voluntary stream to the receiving PC. One exception: the update check. At
+launch, once a day at most unless the last attempt failed, the app asks GitHub for the latest
+version number. GitHub then sees your public IP address, as any website would, and nothing else
+about you.
 
-This is enforced rather than merely intended: the MediaPipe dependency ships Google's telemetry
-transport, and the app explicitly unregisters its backend in the manifest so that nothing can be
-sent. See the technical specification for the mechanism.
+The absence of telemetry is enforced rather than merely intended: the MediaPipe dependency ships
+Google's telemetry transport, and the app explicitly unregisters its backend in the manifest so that
+nothing can be sent. See the technical specification for the mechanism.
 
 **Logs**: kept locally (a file private to the app, never transmitted automatically), "Error" level
-by default, adjustable in Settings > Logging. May contain technical information (errors, connection
+by default, adjustable in Settings > Advanced. May contain technical information (errors, connection
 status) and the configured local IP address -- never face-tracking data. IP addresses are
 automatically masked outside development builds. A "Share logs" button lets you send this file
 (e.g. to report an issue) -- entirely at the user's initiative, who chooses the destination.
@@ -94,8 +97,8 @@ automatically masked outside development builds. A "Share logs" button lets you 
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`.
      The app builds and runs normally without it -- only this experimental feature needs it.
 2. Open the folder in Android Studio (`File > Open`). The first Gradle sync downloads AGP, Kotlin
-   and the ARCore/CameraX/MediaPipe/JavaOSC/nv-websocket-client/kotlinx.serialization dependencies
-   listed in `gradle/libs.versions.toml`.
+   and the CameraX/MediaPipe/JavaOSC/nv-websocket-client/kotlinx.serialization dependencies listed
+   in `gradle/libs.versions.toml`.
 3. Build and run on a **physical device** (see Requirements) -- no emulator possible for testing
    tracking.
 
@@ -104,7 +107,7 @@ automatically masked outside development builds. A "Share logs" button lets you 
 ```
 app/src/main/java/com/guyiome/androidmocap/
   MainActivity.kt              Camera permission + Compose entry point
-  capabilities/                Device capability detection (ARCore, GPU, RAM, thermal)
+  capabilities/                Device capability detection (performance class, CPU, RAM, thermal)
   tracking/                    Tier selection + MediaPipe Face Landmarker wrapper + rotation math
   camera/                      CameraX driving (front camera -> MPImage, bitmap pool)
   sensors/                     Phone orientation, HUD icons, battery

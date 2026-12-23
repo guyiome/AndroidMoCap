@@ -16,8 +16,8 @@ blendshape 数据流。
 
 ## 功能特性
 
-- **自动选择最佳处理管线**，根据设备能力（GPU/CPU、内存、核心数、ARCore 支持情况）自动适配，从高端到
-  入门级设备均可运行，无需任何配置；GPU 委托初始化失败时自动回退到 CPU。
+- **自动选择最佳处理管线**，根据设备能力（Android 性能等级、内存、CPU 核心数）自动适配，从高端（GPU）到
+  入门级（CPU）设备均可运行，无需任何配置；GPU 委托初始化失败时自动回退到 CPU。
 - 通过 MediaPipe Face Landmarker 提供 **52 个 ARKit 格式的 blendshape**，以及视线方向估算（MediaPipe
   本身不提供该数据，由眼部相关 blendshape 重建而来）。
 - **三种网络输出协议**：VMC/OSC 协议（Blender、Unity）、iFacialMocap/UDP 协议（VBridger），以及通过
@@ -33,7 +33,8 @@ blendshape 数据流。
 
 ## 系统要求
 
-- Android 11（API 30）或更高版本。
+- Android 11（API 30）或更高版本。在 **Android 17（API 37）或更高版本**上，应用会在首次连接时请求本地
+  网络权限：Android 要求局域网内的任何通信都获得该权限，未授权时任何协议都无法连接到你的 PC。
 - 一台带前置摄像头的**真实设备**——Android 模拟器无法提供可用于追踪的摄像头画面。
 - 手机与接收端 PC 需处于**同一局域网 Wi-Fi**。
 
@@ -44,22 +45,26 @@ Android 会提示"未知来源"警告——这是应用商店以外分发的 APK
 
 ## PC 端连接方式
 
-**Blender / Unity**：使用兼容 VMC 协议的插件/扩展，配置为监听同一端口（默认为 `39539`，可在应用内
-修改）。
+**Blender / Unity**：使用兼容 VMC 协议的插件/扩展，配置为监听端口 `39539`，即本应用发送数据的目标端口
+（无法在应用内修改）。
 
 **VTube Studio**：并不原生支持 VMC/OSC——其设置中没有此类选项。本应用通过 VTube Studio 自有的 Plugin
 API 提供直接集成（在连接设置中选择"VTube Studio"，填写 PC 的 IP，端口默认为 8001）：首次连接时 VTube
 Studio 会弹出授权提示，随后需要在 VTube Studio 的参数编辑器中手动映射一次新创建的参数，才能驱动模型。
 
-**VBridger**：在应用设置中选择 iFacialMocap 协议，然后按照 VBridger 的说明，指向手机上显示的 IP
-地址——由 VBridger 主动连接本应用，手机端无需输入任何 IP。
+**VBridger**：在应用设置中选择"UDP / VBridger"（iFacialMocap 协议），然后按照 VBridger 的说明，指向
+手机上显示的 IP 地址——由 VBridger 主动连接本应用，手机端无需输入任何 IP。
 
 ## 隐私与网络
 
-本应用只与设置中选定的目标进行通信，且仅限于局域网内——不涉及任何第三方服务，不进行任何遥测，除了这条
-主动发往接收端 PC 的数据流之外不会发送任何数据。
+本应用只与设置中选定的目标进行通信，且仅限于局域网内——不进行任何遥测，除了这条主动发往接收端 PC 的
+数据流之外不会发送任何数据。唯一的例外是更新检查：应用启动时会向 GitHub 查询最新版本号，每天最多一次
+（上次查询失败时除外）。此时 GitHub 会像任何网站一样看到你的公网 IP 地址，除此之外不会得到任何关于你的信息。
 
-**日志**：仅保存在本地（应用私有文件，从不自动上传），默认级别为"错误"，可在 设置 > 日志 中调整。日志
+不进行遥测并非只是意愿，而是有技术保证：MediaPipe 依赖项自带 Google 的遥测传输组件，本应用在清单文件中
+显式注销了其后端，因此无法发送任何数据。具体机制见技术规格说明（英文）。
+
+**日志**：仅保存在本地（应用私有文件，从不自动上传），默认级别为"错误"，可在 设置 > 高级 中调整。日志
 可能包含技术信息（错误、连接状态）以及配置的本机 IP 地址——但绝不包含面部追踪数据本身。在开发构建之外，
 IP 地址会自动打码。"分享日志"按钮可以发送该文件（例如用于反馈问题）——完全由用户主动发起，目标地址由
 用户自行选择。
@@ -77,7 +82,7 @@ IP 地址会自动打码。"分享日志"按钮可以发送该文件（例如用
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`。
      没有这个文件应用也能正常构建和运行——只有这个实验性功能需要它。
 2. 在 Android Studio 中打开该目录（`File > Open`）。首次 Gradle 同步会下载 AGP、Kotlin，以及
-   `gradle/libs.versions.toml` 中列出的 ARCore/CameraX/MediaPipe/JavaOSC/nv-websocket-client/
+   `gradle/libs.versions.toml` 中列出的 CameraX/MediaPipe/JavaOSC/nv-websocket-client/
    kotlinx.serialization 等依赖。
 3. 在**真实设备**上构建并运行（见"系统要求"）——追踪功能无法在模拟器上测试。
 
@@ -86,7 +91,7 @@ IP 地址会自动打码。"分享日志"按钮可以发送该文件（例如用
 ```
 app/src/main/java/com/guyiome/androidmocap/
   MainActivity.kt              相机权限 + Compose 入口
-  capabilities/                设备能力检测（ARCore、GPU、内存、温度）
+  capabilities/                设备能力检测（性能等级、CPU、内存、温度）
   tracking/                    档位选择 + MediaPipe Face Landmarker 封装 + 旋转数学运算
   camera/                      CameraX 驱动（前置摄像头 -> MPImage，位图池）
   sensors/                     手机朝向、HUD 图标、电量
@@ -136,6 +141,10 @@ app/src/main/java/com/guyiome/androidmocap/
 在提交 pull request 前请先阅读 `docs/CONTRIBUTING_ZH.md`（中文翻译，仅供参考）——任何贡献均意味着
 接受贡献者许可协议（`docs/CLA_ZH.md`，中文翻译，仅供参考；具有法律效力的版本为英文版
 `docs/CLA.md`）。
+
+## 安全
+
+发现漏洞？请参阅 `docs/SECURITY_ZH.md`（中文翻译，仅供参考）——请私下报告，而不要提交公开 issue。
 
 ## 发布新版本（维护者专用）
 
