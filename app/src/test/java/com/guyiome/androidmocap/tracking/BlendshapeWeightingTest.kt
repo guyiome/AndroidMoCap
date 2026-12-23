@@ -55,4 +55,14 @@ class BlendshapeWeightingTest {
     fun `liste vide renvoie une liste vide`() {
         assertEquals(emptyList<BlendshapeScore>(), applyBlendshapeWeights(emptyList(), mapOf("jawOpen" to 2f)))
     }
+
+    @Test
+    fun `un score seul suit la meme regle que la liste -- cas de tongueOut`() {
+        for (weight in listOf(0.5f, 1f, 1.5f, 2f)) for (value in listOf(0f, 0.4f, 1f)) {
+            val weights = mapOf("tongueOut" to weight)
+            val score = BlendshapeScore("tongueOut", value)
+            assertEquals(applyBlendshapeWeights(listOf(score), weights).single(), applyBlendshapeWeight(score, weights))
+        }
+        assertEquals(0.5f, applyBlendshapeWeight(BlendshapeScore("tongueOut", 1f), mapOf("tongueOut" to 0.5f)).score, 0.0001f)
+    }
 }

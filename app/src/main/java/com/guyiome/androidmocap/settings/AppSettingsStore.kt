@@ -136,8 +136,8 @@ class AppSettingsStore(private val context: Context) {
      * unique (JSON ou autre) : cohérent avec le reste de ce fichier (aucune dépendance de
      * sérialisation ici), et une réinitialisation devient une simple suppression de clés plutôt
      * qu'une réécriture de structure. Défaut 1.0 (poids neutre) pour toute entrée absente -- couvre
-     * aussi bien "jamais réglé" que "juste réinitialisé". Non branché sur le pipeline de tracking
-     * pour l'instant (pas d'UI de réglage fine) -- voir `MainViewModel.handleTrackingResult`.
+     * aussi bien "jamais réglé" que "juste réinitialisé". Appliqués dans
+     * `MainViewModel.handleTrackingResult`, voir `BlendshapeWeighting.kt`.
      */
     val blendshapeWeights: Flow<Map<String, Float>> = context.appSettingsDataStore.data.map { prefs ->
         BlendshapeCatalog.all.associate { (_, name) -> name to (prefs[weightKey(name)] ?: 1f) }

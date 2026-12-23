@@ -39,6 +39,7 @@ import com.guyiome.androidmocap.settings.DEFAULT_LOW_BATTERY_THRESHOLD_PERCENT
 import com.guyiome.androidmocap.settings.DEFAULT_POWER_SAVE_DELAY_SECONDS
 import com.guyiome.androidmocap.settings.TongueCalibrationStore
 import com.guyiome.androidmocap.tracking.BlendshapeScore
+import com.guyiome.androidmocap.tracking.applyBlendshapeWeight
 import com.guyiome.androidmocap.tracking.applyBlendshapeWeights
 import com.guyiome.androidmocap.tracking.BrowLandmarkIndices
 import com.guyiome.androidmocap.tracking.CalibrationAnomalyState
@@ -1355,9 +1356,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // lissage ne change aucune décision de la cascade elle-même (etage3/score dans
             // les logs restent bruts, non lissés/non debouncés).
             tongueOutDisplayState = tongueOutDisplayState.next(debouncedClassification, tongueOutElapsedMs)
-            val tongueOutDisplayValue = if (tongueOutDisplayState.displayedAsOut) 1f else 0f
-            _trackingFrame.update { it.copy(allBlendshapes = it.allBlendshapes + BlendshapeScore("tongueOut", tongueOutDisplayValue)) }
-            tongueOutValueForInjection = tongueOutDisplayValue
+            val rawTongueOut = BlendshapeScore("tongueOut", if (tongueOutDisplayState.displayedAsOut) 1f else 0f)
+            // Calculée après le passage d'applyBlendshapeWeights() plus haut : son poids s'applique ici.
+            val tongueOut = applyBlendshapeWeight(rawTongueOut, _uiState.value.blendshapeWeights)
+            _trackingFrame.update {
+                it.copy(allBlendshapes = it.allBlendshapes + tongueOut, rawBlendshapes = it.rawBlendshapes + rawTongueOut)
+            }
+            tongueOutValueForInjection = tongueOut.score
         }
 
         // Envoi réseau : injecte tongueOut si le toggle expérimental est

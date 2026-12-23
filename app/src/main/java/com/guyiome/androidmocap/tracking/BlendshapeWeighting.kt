@@ -18,11 +18,10 @@ const val BLENDSHAPE_WEIGHT_DEFAULT = 1f
  * tongueOut avant ce point.
  */
 fun applyBlendshapeWeights(blendshapes: List<BlendshapeScore>, weights: Map<String, Float>): List<BlendshapeScore> =
-    blendshapes.map { score ->
-        val weight = weights[score.name] ?: BLENDSHAPE_WEIGHT_DEFAULT
-        if (weight == BLENDSHAPE_WEIGHT_DEFAULT) {
-            score
-        } else {
-            score.copy(score = (score.score * weight).coerceIn(0f, 1f))
-        }
-    }
+    blendshapes.map { applyBlendshapeWeight(it, weights) }
+
+/** Même calcul pour un seul score : `tongueOut`, que l'app ajoute elle-même après les autres. */
+fun applyBlendshapeWeight(score: BlendshapeScore, weights: Map<String, Float>): BlendshapeScore {
+    val weight = weights[score.name] ?: BLENDSHAPE_WEIGHT_DEFAULT
+    return if (weight == BLENDSHAPE_WEIGHT_DEFAULT) score else score.copy(score = (score.score * weight).coerceIn(0f, 1f))
+}
