@@ -10,7 +10,8 @@ import org.junit.Test
 class TrackingTierSelectorTest {
 
     @Test
-    fun `appareil haut de gamme avec ARCore donne le palier OPTIMAL`() {
+    fun `appareil haut de gamme avec ARCore donne quand meme le palier STANDARD`() {
+        // Le palier ARCore coûtait presque deux fois plus de processeur, pour une pose jamais envoyée.
         val capabilities = DeviceCapabilities(
             arCoreSupported = true,
             mediaPerformanceClass = 31, // >= S
@@ -18,10 +19,23 @@ class TrackingTierSelectorTest {
             totalRamMb = 8000,
         )
         val config = TrackingTierSelector.select(capabilities)
-        assertEquals(TrackingTier.OPTIMAL, config.tier)
+        assertEquals(TrackingTier.STANDARD, config.tier)
         assertTrue(config.preferGpuDelegate)
+        assertFalse(config.useArCorePose)
+        assertEquals(30, config.targetFps)
+    }
+
+    @Test
+    fun `le palier OPTIMAL reste disponible a la main`() {
+        val capabilities = DeviceCapabilities(
+            arCoreSupported = true,
+            mediaPerformanceClass = 31,
+            cpuCoreCount = 8,
+            totalRamMb = 8000,
+        )
+        val config = TrackingTierSelector.select(capabilities, override = TrackingTier.OPTIMAL)
+        assertEquals(TrackingTier.OPTIMAL, config.tier)
         assertTrue(config.useArCorePose)
-        assertEquals(60, config.targetFps)
     }
 
     @Test
@@ -70,7 +84,7 @@ class TrackingTierSelectorTest {
 
     @Test
     fun `ARCore supporte mais appareil bas de gamme donne quand meme le palier COMPATIBLE`() {
-        // ARCore seul ne suffit pas : il faut aussi looksHighEnd pour monter à OPTIMAL/STANDARD.
+        // ARCore ne compte pas : il faut looksHighEnd pour monter à STANDARD.
         val capabilities = DeviceCapabilities(
             arCoreSupported = true,
             mediaPerformanceClass = 0,
@@ -82,20 +96,19 @@ class TrackingTierSelectorTest {
 
     @Test
     fun `override non nul court-circuite completement la selection automatique`() {
-        // Appareil qui qualifierait normalement pour OPTIMAL (ARCore + haut de gamme) --
-        // l'override force STANDARD quand meme, meme TierConfig que la selection automatique
-        // aurait produit pour STANDARD sur un autre appareil.
-        val highEndArCoreCapabilities = DeviceCapabilities(
-            arCoreSupported = true,
+        // Appareil qui qualifierait normalement pour STANDARD -- l'override force COMPATIBLE quand
+        // meme, meme TierConfig que la selection automatique aurait produit sur un autre appareil.
+        val highEndCapabilities = DeviceCapabilities(
+            arCoreSupported = false,
             mediaPerformanceClass = 31,
             cpuCoreCount = 8,
             totalRamMb = 8000,
         )
-        val config = TrackingTierSelector.select(highEndArCoreCapabilities, override = TrackingTier.STANDARD)
-        assertEquals(TrackingTier.STANDARD, config.tier)
-        assertTrue(config.preferGpuDelegate)
+        val config = TrackingTierSelector.select(highEndCapabilities, override = TrackingTier.COMPATIBLE)
+        assertEquals(TrackingTier.COMPATIBLE, config.tier)
+        assertFalse(config.preferGpuDelegate)
         assertFalse(config.useArCorePose)
-        assertEquals(30, config.targetFps)
+        assertEquals(20, config.targetFps)
     }
 
     @Test
@@ -136,9 +149,23 @@ class TrackingTierSelectorTest {
             cpuCoreCount = 8,
             totalRamMb = 8000,
         )
-        // Sélection automatique = OPTIMAL ici -- le forcer explicitement n'est pas un risque.
+        // Sélection automatique = STANDARD ici -- le forcer explicitement n'est pas un risque.
         assertEquals(
             TierCompatibility.OK,
+            TrackingTierSelector.compatibility(TrackingTier.STANDARD, capabilities),
+        )
+    }
+
+    @Test
+    fun `OPTIMAL sur appareil haut de gamme avec ARCore est un risque de performance`() {
+        val capabilities = DeviceCapabilities(
+            arCoreSupported = true,
+            mediaPerformanceClass = 31,
+            cpuCoreCount = 8,
+            totalRamMb = 8000,
+        )
+        assertEquals(
+            TierCompatibility.PERFORMANCE_RISK,
             TrackingTierSelector.compatibility(TrackingTier.OPTIMAL, capabilities),
         )
     }
@@ -151,12 +178,8 @@ class TrackingTierSelectorTest {
             cpuCoreCount = 8,
             totalRamMb = 8000,
         )
-        // Sélection automatique = OPTIMAL ici -- forcer STANDARD ou COMPATIBLE dégrade
-        // volontairement, jamais un risque de performance.
-        assertEquals(
-            TierCompatibility.OK,
-            TrackingTierSelector.compatibility(TrackingTier.STANDARD, capabilities),
-        )
+        // Sélection automatique = STANDARD ici -- forcer COMPATIBLE dégrade volontairement, jamais
+        // un risque de performance.
         assertEquals(
             TierCompatibility.OK,
             TrackingTierSelector.compatibility(TrackingTier.COMPATIBLE, capabilities),

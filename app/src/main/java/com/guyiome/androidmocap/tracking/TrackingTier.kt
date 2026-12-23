@@ -4,10 +4,15 @@ import com.guyiome.androidmocap.capabilities.DeviceCapabilities
 
 /** Palier de pipeline choisi automatiquement selon les capacités de l'appareil (voir [TrackingTierSelector]). */
 enum class TrackingTier {
-    /** ARCore supporté + appareil haut de gamme : pose de tête ARCore + MediaPipe "full" GPU ~60fps. */
+    /**
+     * Caméra pilotée par ARCore, MediaPipe sur GPU. **Plus jamais choisi automatiquement** depuis le
+     * 23 décembre 2026 : sa pose de tête n'est pas envoyée, et il coûtait presque deux fois plus de processeur
+     * que [STANDARD] sur le même téléphone, pour un peu moins d'images. Reste forçable à la main (diagnostic),
+     * le temps de comparer avant de le retirer.
+     */
     OPTIMAL,
 
-    /** Pas d'ARCore certifié mais appareil correct : MediaPipe "full" GPU pour pose ET blendshapes. */
+    /** Appareil haut de gamme : caméra pilotée par CameraX, MediaPipe sur GPU pour pose ET blendshapes. */
     STANDARD,
 
     /** Appareil d'entrée de gamme / pas de GPU délégué : MediaPipe "lite" CPU, résolution réduite. */
@@ -47,8 +52,8 @@ object TrackingTierSelector {
      * [override], s'il est non nul, court-circuite complètement la sélection automatique --
      * utilisé pour forcer un palier depuis les réglages (voir `AdvancedSettingsScreen`,
      * `AppSettingsStore.tierOverride`), pensé comme outil de diagnostic/test (ex. forcer
-     * `STANDARD` sur un appareil qui qualifierait normalement pour `OPTIMAL`, pour tester le
-     * chemin CameraX sans dépendre d'un second appareil), pas une fonctionnalité utilisateur
+     * `COMPATIBLE` sur un appareil haut de gamme, pour tester le calcul sur processeur sans
+     * dépendre d'un second appareil), pas une fonctionnalité utilisateur
      * normale. Le `TierConfig` retourné pour un palier donné est le même qu'il soit choisi
      * automatiquement ou forcé -- seule la décision *quel* palier change.
      */
@@ -57,11 +62,9 @@ object TrackingTierSelector {
         return configFor(tier)
     }
 
-    internal fun autoSelectTier(capabilities: DeviceCapabilities): TrackingTier = when {
-        capabilities.arCoreSupported && capabilities.looksHighEnd -> TrackingTier.OPTIMAL
-        capabilities.looksHighEnd -> TrackingTier.STANDARD
-        else -> TrackingTier.COMPATIBLE
-    }
+    /** Jamais [TrackingTier.OPTIMAL], même avec ARCore : voir son kdoc. */
+    internal fun autoSelectTier(capabilities: DeviceCapabilities): TrackingTier =
+        if (capabilities.looksHighEnd) TrackingTier.STANDARD else TrackingTier.COMPATIBLE
 
     /**
      * Utilisé par le sélecteur manuel de palier (garde-fou demandé explicitement, 6 août 2026) :

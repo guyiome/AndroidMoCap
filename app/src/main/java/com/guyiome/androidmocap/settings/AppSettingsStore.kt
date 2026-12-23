@@ -156,8 +156,8 @@ class AppSettingsStore(private val context: Context) {
     /**
      * Force un palier de tracking spécifique au lieu de la sélection automatique -- `null` =
      * automatique (comportement par défaut, voir `TrackingTierSelector.select`). Pensé comme
-     * outil de diagnostic (ex. forcer `STANDARD` sur un appareil qui qualifierait pour `OPTIMAL`,
-     * pour tester le chemin CameraX sans dépendre d'un second appareil), pas une fonctionnalité
+     * outil de diagnostic (ex. forcer `COMPATIBLE` sur un appareil haut de gamme, pour tester le
+     * calcul sur processeur sans dépendre d'un second appareil), pas une fonctionnalité
      * utilisateur normale -- voir `AdvancedSettingsScreen`. Lu une seule fois au lancement
      * (`initializeTracking`, comme `persistBlendshapeSelectionEnabled`) : un changement en cours
      * de session ne s'applique qu'au prochain redémarrage de l'app, le pipeline caméra/MediaPipe
