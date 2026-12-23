@@ -436,7 +436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // de charger un second modèle/réserver un délégué GPU-CPU pour qui ne touche jamais cette
     // fonctionnalité expérimentale. @Volatile : écrit depuis le thread principal (collecteur de
     // réglages, initializeTracking(), close() sur toggle-off/onCleared()) mais lu depuis le thread
-    // de callback MediaPipe (handleTrackingResult -> sampleMouthTongueEmbedding) -- même situation
+    // d'analyse (handleTrackingResult -> sampleMouthTongueEmbedding) -- même situation
     // que latestArCoreHeadRotationMatrix ci-dessous, même traitement.
     @Volatile private var tongueEmbeddingHelper: TongueEmbeddingHelper? = null
     // Sérialise création/fermeture de tongueEmbeddingHelper depuis que son setup() tourne sur
@@ -458,7 +458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Chargée une fois (paresseusement, au premier besoin) puis gardée en mémoire -- pas relue à
     // chaque frame, seulement mise à jour après un enregistrement de calibration réussi. @Volatile :
     // écrite sur Dispatchers.IO (chargement initial, sauvegarde de calibration) mais lue depuis le
-    // thread de callback MediaPipe -- même raison que tongueEmbeddingHelper ci-dessus.
+    // thread d'analyse -- même raison que tongueEmbeddingHelper ci-dessus.
     @Volatile private var tongueClassifier: TongueClassifier? = null
     private val tongueCalibration = TongueCalibrationSession()
     // Lissage/anti-rebond de tongueOut -- pilote à la fois le panneau de test LOCAL et, depuis le
@@ -482,7 +482,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var headRotationReference: FloatArray = RotationMath.IDENTITY_3X3.copyOf()
     private var lastRawHeadRotationMatrix: FloatArray = RotationMath.IDENTITY_3X3.copyOf()
     // Dernière pose de tête reçue d'ArCoreHeadPoseTracker (callback appelé depuis le thread GL de
-    // son GLSurfaceView, donc différent du thread de callback MediaPipe qui lit ce champ dans
+    // son GLSurfaceView, donc différent du thread d'analyse qui lit ce champ dans
     // handleTrackingResult -- @Volatile suffit ici, on ne fait qu'échanger la référence du tableau
     // en entier, jamais le muter en place). null tant qu'ARCore n'a pas encore émis de pose, ou si
     // ARCore n'est pas la source active.
@@ -881,9 +881,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tierConfig = tierConfig,
             forceGpuUnavailable = debugForceGpuUnavailable,
             onResult = ::handleTrackingResult,
-            // Signal de "frame terminé" (par timestamp, pas par objet MPImage -- voir le
-            // commentaire sur FaceLandmarkerHelper.onFrameProcessed) -- permet à la source caméra
-            // active (CameraController OU ArCoreHeadPoseTracker, jamais les deux) de savoir quand
+            // Signal de "frame terminé" (voir FaceLandmarkerHelper.onFrameProcessed) -- permet à la
+            // source caméra active (CameraController OU ArCoreHeadPoseTracker, jamais les deux) de savoir quand
             // une image de son pool de réutilisation redevient libre, sans jamais écraser une
             // image encore en cours d'analyse côté MediaPipe. Les deux appels sûrs (?.) ci-dessous
             // : un seul des deux fait quelque chose, l'autre est un no-op sur null.
@@ -894,8 +893,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onError = ::handleError,
         )
         // Chargement du modèle + délégué GPU hors thread principal (voir le commentaire en tête de
-        // cette fonction). MediaPipe accepte d'être construit depuis n'importe quel thread ; seul
-        // detectAsync() a une affinité, déjà respectée (thread caméra dédié). Les callbacks que
+        // cette fonction). MediaPipe accepte d'être construit depuis n'importe quel thread, et
+        // FaceLandmarkerHelper lui donne ensuite les images depuis un seul. Les callbacks que
         // setup() peut déclencher (onError -> handleError, AppLog) sont thread-safe.
         //
         // Annulation (onCleared() pendant le chargement, seul cas depuis que ce chargement tourne
@@ -1833,9 +1832,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Fin de la dernière pose : garde le modèle appris et annonce l'issue. Appelée depuis le thread de
-     * callback MediaPipe. Une calibration réussie remplace entièrement l'ancienne ; une ratée la laisse en
-     * place.
+     * Fin de la dernière pose : garde le modèle appris et annonce l'issue. Appelée depuis le thread
+     * d'analyse. Une calibration réussie remplace entièrement l'ancienne ; une ratée la laisse en place.
      */
     private fun finishTongueCalibration(recording: TongueCalibrationRecordingState) {
         val result = tongueCalibration.finish(recording) ?: return

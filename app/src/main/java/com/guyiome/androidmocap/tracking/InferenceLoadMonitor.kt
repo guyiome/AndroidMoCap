@@ -27,9 +27,9 @@ internal fun InferenceLoadState.next(sampleMs: Long, alpha: Float = 0.2f): Infer
  *
  * `marginRatio` par défaut relevé à `4f` (au lieu de `1.2f` initialement) suite à un faux positif
  * confirmé sur device le 11 août 2026 : `inferenceTimeMs` mesure la latence bout-en-bout
- * capture->résultat (voir `FaceLandmarkerHelper.onLiveStreamResult`), pas une durée de blocage
- * synchrone par frame -- elle dépasse couramment `1000/targetFps` dans un pipeline qui pipeline
- * déjà plusieurs frames en vol, sans que ce soit un signe de réelle surcharge. Avec une marge de
+ * capture->résultat (voir `FaceLandmarkerHelper.publish`), pas une durée de blocage
+ * synchrone par frame -- elle dépasse couramment `1000/targetFps` quand une image attend la fin de
+ * la précédente, sans que ce soit un signe de réelle surcharge. Avec une marge de
  * 1.2, l'avertissement se déclenchait quasiment tout de suite, sans lien avec la détection de
  * langue tirée elle-même -- symptôme signalé par l'utilisateur ("énorme warning" dès l'activation
  * du toggle). `4f` est une valeur de repli délibérément conservatrice, pas calée sur de vraies

@@ -2,6 +2,7 @@ package com.guyiome.androidmocap.tracking
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.google.mediapipe.framework.MediaPipeException
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -12,11 +13,9 @@ import com.guyiome.androidmocap.logging.AppLog
 
 /**
  * Enrobe MediaPipe Image Embedder pour l'étage 3 de la cascade de détection de la langue tirée
- * -- même mécanique de repli GPU->CPU que [FaceLandmarkerHelper], mais
- * en [RunningMode.IMAGE] (appel synchrone [embed]) plutôt que `LIVE_STREAM` : l'embedding ne tourne
- * que sur de rares frames déjà filtrées par les étages 1+2 (quelques Hz au plus, jamais le flux
- * 20-60Hz du tracking), pas besoin de la machinerie asynchrone (`detectAsync`/`ResultListener`)
- * qu'utilise [FaceLandmarkerHelper].
+ * -- même mécanique de repli GPU->CPU que [FaceLandmarkerHelper], mais en [RunningMode.IMAGE] : l'embedding
+ * ne tourne que sur de rares frames déjà filtrées par les étages 1+2 (quelques Hz au plus), sans lien
+ * entre elles, pas sur le flux du tracking.
  *
  * Le modèle (`image_embedder.tflite`, MobileNetV3-small) est appliqué sur le recadrage buccal --
  * une image très différente de ce sur quoi ce modèle a été entraîné (photos naturelles). Ce n'est
@@ -110,6 +109,7 @@ class TongueEmbeddingHelper(
      * invalide, aucun embedding renvoyé) plutôt qu'une exception -- même contrat que
      * `sampleMouthTonguePixelRatio` (MainViewModel.kt) dans le même genre de situation.
      */
+    @Synchronized
     fun embed(bitmap: Bitmap): FloatArray? {
         val embedder = imageEmbedder ?: return null
         return try {
@@ -122,8 +122,18 @@ class TongueEmbeddingHelper(
         }
     }
 
+    /**
+     * Attend la fin d'un [embed] en cours (`@Synchronized` sur les deux) : le réglage peut être éteint pendant
+     * qu'il calcule sur un autre fil, et fermer MediaPipe à ce moment-là fait planter l'app.
+     */
+    @Synchronized
     fun close() {
-        imageEmbedder?.close()
+        try {
+            imageEmbedder?.close()
+        } catch (e: MediaPipeException) {
+            // Même cas que dans FaceLandmarkerHelper.close().
+            AppLog.w(TAG, "Erreur à la fermeture de l'ImageEmbedder", e)
+        }
         imageEmbedder = null
     }
 }

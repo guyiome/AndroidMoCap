@@ -2,6 +2,7 @@ package com.guyiome.androidmocap.tracking
 
 import android.content.Context
 import android.os.SystemClock
+import com.google.mediapipe.framework.MediaPipeException
 import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
@@ -12,11 +13,17 @@ import com.guyiome.androidmocap.R
 import com.guyiome.androidmocap.logging.AppLog
 
 /**
- * Enrobe MediaPipe Face Landmarker en mode LIVE_STREAM.
+ * Enrobe MediaPipe Face Landmarker.
  *
  * Tente d'abord le délégué GPU si le [TierConfig] le préfère ; en cas d'échec (device sans
  * délégué GPU compatible), retombe automatiquement sur CPU plutôt que de planter -- c'est la
  * mécanique de repli qui garantit que l'app reste fonctionnelle sur tous les paliers.
+ *
+ * **Mode `VIDEO`, une image à la fois sur le fil de [worker], et non `LIVE_STREAM`** (23 décembre 2026). Le suivi est
+ * le même, mais `LIVE_STREAM` rend avec chaque résultat une copie de l'image dont l'app ne fait rien (35 Mo/s de
+ * mémoire brassée), et jette sans prévenir les images qu'il n'a pas le temps de traiter. Il n'est plus rapide que
+ * sur processeur poussé à fond (27 images/s au lieu de 23 sur un ROG Phone II), pas à la cadence du palier
+ * COMPATIBLE.
  */
 class FaceLandmarkerHelper(
     private val context: Context,
@@ -29,19 +36,11 @@ class FaceLandmarkerHelper(
     private val forceGpuUnavailable: Boolean = false,
     private val onResult: (FaceTrackingResult) -> Unit,
     /**
-     * Appelé une fois qu'un frame donné a produit un résultat, avec le timestamp exact qui avait
-     * été passé à [detectAsync] pour ce frame. **Uniquement sur résultat reçu** : en mode
-     * LIVE_STREAM, MediaPipe jette sans callback ni erreur les frames qu'il ne peut pas traiter à
-     * temps, et celles-ci ne passent jamais ici (une version précédente de ce kdoc promettait
-     * "résultat reçu ou non", ce que l'implémentation n'a jamais tenu -- revue de code du
-     * 16 novembre 2026). C'est donc à la source caméra de récupérer elle-même les frames restées
-     * sans réponse, voir `CameraController.reclaimExpiredFrames()` et la purge équivalente dans
-     * `ArCoreHeadPoseTracker.emitCameraImage()`. Signal utilisé par
-     * [com.guyiome.androidmocap.camera.CameraController] pour savoir quand un bitmap de son pool
-     * de réutilisation redevient libre, voir CameraController.releaseFrame(). Volontairement basé
-     * sur le timestamp (garanti renvoyé à l'identique par l'API LIVE_STREAM) plutôt que sur l'objet
-     * MPImage lui-même : MediaPipe peut le convertir/l'envelopper en interne, auquel cas ce n'est
-     * plus le même objet et une comparaison par identité ne matcherait jamais côté CameraController.
+     * Appelé quand une image ne sert plus, avec le timestamp passé à [detectAsync] pour elle.
+     *
+     * **Toutes les images y passent, une seule fois** : analysées ou écartées, avec ou sans visage, même après
+     * une erreur. La source caméra compte dessus pour réutiliser leurs bitmaps, voir
+     * `CameraController.releaseFrame()` : une image jamais rendue serait une place perdue pour de bon.
      */
     private val onFrameProcessed: (frameTimeMs: Long) -> Unit = {},
     private val onError: (String) -> Unit,
@@ -83,6 +82,14 @@ class FaceLandmarkerHelper(
         }
     }
 
+    private class Frame(val image: MPImage, val timeMs: Long)
+
+    /**
+     * Le seul fil qui utilise MediaPipe, quelle que soit la source caméra. Celle-ci prépare ainsi l'image
+     * suivante pendant le calcul, et [close] sait attendre la fin de celui-ci.
+     */
+    private val worker = LatestFrameWorker<Frame>(process = ::detect, onDropped = { onFrameProcessed(it.timeMs) })
+
     private var faceLandmarker: FaceLandmarker? = null
 
     /** Délégué effectivement actif après création (utile pour l'indicateur de palier dans l'UI). */
@@ -114,15 +121,13 @@ class FaceLandmarkerHelper(
 
             val options = FaceLandmarker.FaceLandmarkerOptions.builder()
                 .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.LIVE_STREAM)
+                .setRunningMode(RunningMode.VIDEO)
                 .setNumFaces(1)
                 .setMinFaceDetectionConfidence(0.5f)
                 .setMinFacePresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
                 .setOutputFaceBlendshapes(true)
                 .setOutputFacialTransformationMatrixes(true)
-                .setResultListener(::onLiveStreamResult)
-                .setErrorListener { e -> onError(e.message ?: context.getString(R.string.error_mediapipe_unknown)) }
                 .build()
 
             faceLandmarker?.close()
@@ -134,17 +139,39 @@ class FaceLandmarkerHelper(
         }
     }
 
-    /** À appeler pour chaque frame caméra, depuis [com.guyiome.androidmocap.camera.CameraController]. */
-    fun detectAsync(image: MPImage, frameTimeMs: Long) {
-        faceLandmarker?.detectAsync(image, frameTimeMs)
+    /** À appeler pour chaque image caméra, depuis n'importe quel fil. Rend la main tout de suite. */
+    fun detectAsync(image: MPImage, frameTimeMs: Long) = worker.submit(Frame(image, frameTimeMs))
+
+    /** Sur le fil de [worker]. */
+    private fun detect(frame: Frame) {
+        try {
+            faceLandmarker?.detectForVideo(frame.image, frame.timeMs)?.let { publish(it, frame.image) }
+        } catch (e: MediaPipeException) {
+            onError(e.message ?: context.getString(R.string.error_mediapipe_unknown))
+        } finally {
+            onFrameProcessed(frame.timeMs)
+        }
     }
 
+    /**
+     * Attend la fin de l'image en cours : fermer MediaPipe pendant qu'il calcule fait planter l'app. Au retour,
+     * `onResult` n'est plus jamais appelé.
+     */
     fun close() {
-        faceLandmarker?.close()
+        if (!worker.close()) {
+            AppLog.w(TAG, "MediaPipe calcule encore, modèle laissé ouvert plutôt que de risquer un plantage")
+            return
+        }
+        try {
+            faceLandmarker?.close()
+        } catch (e: MediaPipeException) {
+            // MediaPipe redonne ici une erreur survenue pendant le suivi : elle ne doit pas empêcher de quitter.
+            AppLog.w(TAG, "Erreur à la fermeture du FaceLandmarker", e)
+        }
         faceLandmarker = null
     }
 
-    private fun onLiveStreamResult(result: FaceLandmarkerResult, input: MPImage) {
+    private fun publish(result: FaceLandmarkerResult, input: MPImage) {
         val blendshapesOptional = result.faceBlendshapes()
         val blendshapes = if (blendshapesOptional.isPresent && blendshapesOptional.get().isNotEmpty()) {
             blendshapesOptional.get()[0].map { category ->
@@ -196,6 +223,5 @@ class FaceLandmarkerHelper(
                 imageHeightPx = input.height,
             )
         )
-        onFrameProcessed(result.timestampMs())
     }
 }

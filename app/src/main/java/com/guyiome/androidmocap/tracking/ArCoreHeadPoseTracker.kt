@@ -342,7 +342,7 @@ class ArCoreHeadPoseTracker(
      * Lecture seule d'un bitmap converti encore retenu, SANS le retirer (contrairement à
      * [releaseFrame]) -- même contrat que `CameraController.peekPooledBitmap` : destiné à un accès
      * pixel synchrone et bref depuis `MainViewModel.handleTrackingResult()` (= `onResult`, appelé
-     * avant `onFrameProcessed`/`releaseFrame` dans `FaceLandmarkerHelper.onLiveStreamResult()`, de
+     * avant `onFrameProcessed`/`releaseFrame` dans `FaceLandmarkerHelper`, de
      * façon synchrone sur le même thread). Ne jamais conserver la référence retournée au-delà de cet
      * appel synchrone.
      */
@@ -533,7 +533,7 @@ class ArCoreHeadPoseTracker(
 
     // --- GLSurfaceView.Renderer : appelé depuis le thread GL dédié créé par GLSurfaceView, donc
     // TOUJOURS différent du thread principal -- même situation déjà gérée ailleurs dans l'app
-    // (FaceLandmarkerHelper.onLiveStreamResult tourne aussi sur son propre thread de callback),
+    // (les résultats de FaceLandmarkerHelper arrivent aussi sur un autre thread),
     // aucune nouvelle classe de risque introduite ici. ---
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
