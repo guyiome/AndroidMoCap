@@ -81,7 +81,7 @@ Three output protocols, mutually exclusive (only one active at a time, chosen in
   in, using the phone's IP shown in settings -- no manual entry needed on the phone side for this
   path.
 - **VTube Studio Plugin API** -- direct integration, bypassing VMC/OSC which VTube Studio doesn't
-  accept. IP and port (8001 by default) entered manually. An authorization popup must be
+  accept. IP and port (8001 by default) entered manually, both remembered. An authorization popup must be
   accepted in VTube Studio on first connection (the token is then remembered, with an automatic new
   request if it's revoked in the meantime, plus a "Forget token" button as a fallback). By default,
   the app sends the 52 raw ARKit blendshapes as custom parameters, which must be mapped once by the
@@ -125,7 +125,7 @@ The phone and the receiving PC must be on the same local Wi-Fi network in all th
   `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`) -- informational, doesn't prevent selection. Not
   kept across sessions by default, but persistence can be enabled in the same screen. Each
   blendshape also has a weight slider (×0.5 to ×2, always remembered), applied to the displayed and
-  sent values whether it's checked or not (no effect on `tongueOut`); a "Reset" button sets them all
+  sent values whether it's checked or not; a "Reset" button sets them all
   back to ×1.
 - **Navigation**: every overlay screen (settings and its 6 categories, blendshape selection) closes
   via a standard back arrow, the hardware back button, or the system swipe gesture (predictive back,

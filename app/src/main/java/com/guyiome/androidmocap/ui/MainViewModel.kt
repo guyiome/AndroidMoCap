@@ -28,7 +28,7 @@ import com.guyiome.androidmocap.network.VTubeStudioConnectionState
 import com.guyiome.androidmocap.network.VTubeStudioSender
 import com.guyiome.androidmocap.network.VmcOscSender
 import com.guyiome.androidmocap.network.getLocalIpAddress
-import com.guyiome.androidmocap.network.isNewerVersion
+import com.guyiome.androidmocap.network.updateUrl
 import com.guyiome.androidmocap.sensors.DeviceOrientationTracker
 import com.guyiome.androidmocap.settings.AppLanguage
 import com.guyiome.androidmocap.settings.AppSettingsStore
@@ -39,6 +39,7 @@ import com.guyiome.androidmocap.settings.DEFAULT_LOW_BATTERY_THRESHOLD_PERCENT
 import com.guyiome.androidmocap.settings.DEFAULT_POWER_SAVE_DELAY_SECONDS
 import com.guyiome.androidmocap.settings.TongueCalibrationStore
 import com.guyiome.androidmocap.tracking.BlendshapeScore
+import com.guyiome.androidmocap.tracking.applyBlendshapeWeight
 import com.guyiome.androidmocap.tracking.applyBlendshapeWeights
 import com.guyiome.androidmocap.tracking.BrowLandmarkIndices
 import com.guyiome.androidmocap.tracking.CalibrationAnomalyState
@@ -165,6 +166,7 @@ data class MainUiState(
     val vtsTargetLabel: String = "",
     val vtsConnectionState: VTubeStudioConnectionState = VTubeStudioConnectionState.Disconnected,
     val savedVtsHost: String = "",
+    val savedVtsPort: Int = VTubeStudioSender.DEFAULT_PORT,
     // Traduction VBridger -> paramètres par défaut VTS -- voir VBridgerFormulas.kt.
     val vtsUseVBridgerTranslation: Boolean = false,
     // Calibration : pose de tête courante prise comme "zéro" pour compenser un téléphone
@@ -538,6 +540,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            connectionSettingsStore.vtsPort.collect { port -> _uiState.update { it.copy(savedVtsPort = port) } }
+        }
+        viewModelScope.launch {
             connectionSettingsStore.vtsAuthToken.collect { token -> savedVtsAuthToken = token }
         }
         viewModelScope.launch {
@@ -698,14 +703,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * `null`, sans jamais gêner le reste du lancement de l'app.
      */
     private suspend fun checkForUpdate() {
+        // Celle déjà connue d'abord : pas besoin d'attendre le réseau, ni la prochaine vérification.
+        val known = appSettingsStore.latestRelease.first()
+        _uiState.update { it.copy(updateAvailableUrl = updateUrl(BuildConfig.VERSION_NAME, known)) }
+
         val lastCheckMs = appSettingsStore.lastUpdateCheckTimestampMs.first()
         if (System.currentTimeMillis() - lastCheckMs < UPDATE_CHECK_MIN_INTERVAL_MS) return
         val release = UpdateChecker().fetchLatestRelease() ?: return
-        appSettingsStore.setLastUpdateCheckTimestampMs(System.currentTimeMillis())
-        if (isNewerVersion(BuildConfig.VERSION_NAME, release.tagName)) {
+        appSettingsStore.saveUpdateCheck(release, System.currentTimeMillis())
+        val url = updateUrl(BuildConfig.VERSION_NAME, release)
+        if (url != null) {
             AppLog.i(TAG, "Mise à jour disponible : ${release.tagName} (version actuelle ${BuildConfig.VERSION_NAME})")
-            _uiState.update { it.copy(updateAvailableUrl = release.htmlUrl) }
         }
+        _uiState.update { it.copy(updateAvailableUrl = url) }
     }
 
     /**
@@ -1346,9 +1356,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // lissage ne change aucune décision de la cascade elle-même (etage3/score dans
             // les logs restent bruts, non lissés/non debouncés).
             tongueOutDisplayState = tongueOutDisplayState.next(debouncedClassification, tongueOutElapsedMs)
-            val tongueOutDisplayValue = if (tongueOutDisplayState.displayedAsOut) 1f else 0f
-            _trackingFrame.update { it.copy(allBlendshapes = it.allBlendshapes + BlendshapeScore("tongueOut", tongueOutDisplayValue)) }
-            tongueOutValueForInjection = tongueOutDisplayValue
+            val rawTongueOut = BlendshapeScore("tongueOut", if (tongueOutDisplayState.displayedAsOut) 1f else 0f)
+            // Calculée après le passage d'applyBlendshapeWeights() plus haut : son poids s'applique ici.
+            val tongueOut = applyBlendshapeWeight(rawTongueOut, _uiState.value.blendshapeWeights)
+            _trackingFrame.update {
+                it.copy(allBlendshapes = it.allBlendshapes + tongueOut, rawBlendshapes = it.rawBlendshapes + rawTongueOut)
+            }
+            tongueOutValueForInjection = tongueOut.score
         }
 
         // Envoi réseau : injecte tongueOut si le toggle expérimental est
@@ -1951,7 +1965,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val message = getApplication<Application>().getString(R.string.error_vts_ip_missing)
                         _uiState.update { it.copy(errorMessage = message) }
                     } else {
-                        connectVtsTarget(host)
+                        connectVtsTarget(host, _uiState.value.savedVtsPort)
                     }
                 }
             }
@@ -2034,7 +2048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * [connectVmcTarget] -- VMC n'a pas de poignée de main, VTube Studio si (socket, popup
      * d'autorisation utilisateur, création des paramètres).
      */
-    fun connectVtsTarget(hostText: String, port: Int = VTubeStudioSender.DEFAULT_PORT) {
+    fun connectVtsTarget(hostText: String, port: Int) {
         if (!ensureLocalNetworkPermission { connectVtsTarget(hostText, port) }) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -2063,7 +2077,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     },
                 )
                 _uiState.update { it.copy(vtsTargetLabel = "$hostText:$port", errorMessage = null) }
-                connectionSettingsStore.setVtsHost(hostText)
+                connectionSettingsStore.setVtsTarget(hostText, port)
             } catch (e: Exception) {
                 val message = getApplication<Application>().getString(R.string.error_vts_invalid_address, hostText)
                 _uiState.update { it.copy(errorMessage = message) }

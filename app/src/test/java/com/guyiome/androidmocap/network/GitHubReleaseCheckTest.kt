@@ -69,4 +69,13 @@ class GitHubReleaseCheckTest {
         assertFalse(isNewerVersion("0.2.0", "v0.3.0-beta.1"))
         assertFalse(isNewerVersion("garbage", "0.2.0"))
     }
+
+    @Test
+    fun `updateUrl donne la page d'une version plus recente, et rien d'autre`() {
+        val release = GitHubRelease(tagName = "v0.4.0", htmlUrl = "https://example.com/v0.4.0")
+        assertEquals(release.htmlUrl, updateUrl("0.3.3", release))
+        assertNull(updateUrl("0.4.0", release)) // mise à jour faite : l'icône s'éteint
+        assertNull(updateUrl("0.5.0", release))
+        assertNull(updateUrl("0.3.3", null)) // jamais vérifié
+    }
 }

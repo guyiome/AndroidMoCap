@@ -90,7 +90,7 @@ réglages) :
   connecter, à partir de l'IP du téléphone affichée dans les réglages -- aucune saisie manuelle côté
   téléphone pour ce chemin.
 - **API Plugin VTube Studio** -- intégration directe, en contournant VMC/OSC que VTube Studio ne
-  reçoit pas. IP et port (8001 par défaut) saisis manuellement. Popup d'autorisation à
+  reçoit pas. IP et port (8001 par défaut) saisis manuellement, tous deux retenus. Popup d'autorisation à
   accepter dans VTube Studio à la première connexion (jeton ensuite mémorisé, avec nouvelle demande
   automatique s'il est révoqué entre-temps, plus un bouton "Oublier le jeton" en secours). Par
   défaut, l'app envoie les 52 blendshapes ARKit bruts en paramètres personnalisés, à mapper une fois
@@ -138,8 +138,7 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
   MediaPipe (`jawForward`, `jawLeft`, `jawRight`, `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`)
   -- informatif, n'empêche pas la sélection. Non conservée d'une session à l'autre par défaut, mais
   persistance activable dans ce même écran. Chaque blendshape a aussi un curseur de poids (×0,5 à
-  ×2, toujours mémorisé), appliqué à la valeur affichée et envoyée, qu'il soit coché ou non (sans
-  effet sur `tongueOut`) ; un bouton "Réinitialiser" les remet tous à ×1.
+  ×2, toujours mémorisé), appliqué à la valeur affichée et envoyée, qu'il soit coché ou non ; un bouton "Réinitialiser" les remet tous à ×1.
 - **Navigation** : chaque écran superposé (réglages et ses 6 catégories, sélection des blendshapes)
   se ferme via une flèche retour standard, le bouton retour matériel, ou le geste de balayage
   système (predictive back, Android 13+) -- les trois déclenchent la même action.

@@ -3,8 +3,10 @@ package com.guyiome.androidmocap.settings
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.guyiome.androidmocap.network.VTubeStudioSender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -28,6 +30,7 @@ class ConnectionSettingsStore(private val context: Context) {
         val CONNECTION_TYPE = stringPreferencesKey("connection_type")
         val VMC_HOST = stringPreferencesKey("vmc_host")
         val VTS_HOST = stringPreferencesKey("vts_host")
+        val VTS_PORT = intPreferencesKey("vts_port")
 
         // Jeton d'authentification VTube Studio -- délivré une fois par popup
         // d'autorisation utilisateur, réutilisable tant qu'il n'est pas révoqué côté VTube Studio.
@@ -47,6 +50,9 @@ class ConnectionSettingsStore(private val context: Context) {
 
     val vtsHost: Flow<String?> = context.connectionSettingsDataStore.data.map { prefs -> prefs[Keys.VTS_HOST] }
 
+    val vtsPort: Flow<Int> = context.connectionSettingsDataStore.data
+        .map { prefs -> prefs[Keys.VTS_PORT] ?: VTubeStudioSender.DEFAULT_PORT }
+
     val vtsAuthToken: Flow<String?> =
         context.connectionSettingsDataStore.data.map { prefs -> prefs[Keys.VTS_AUTH_TOKEN] }
 
@@ -61,8 +67,11 @@ class ConnectionSettingsStore(private val context: Context) {
         context.connectionSettingsDataStore.edit { prefs -> prefs[Keys.VMC_HOST] = host }
     }
 
-    suspend fun setVtsHost(host: String) {
-        context.connectionSettingsDataStore.edit { prefs -> prefs[Keys.VTS_HOST] = host }
+    suspend fun setVtsTarget(host: String, port: Int) {
+        context.connectionSettingsDataStore.edit { prefs ->
+            prefs[Keys.VTS_HOST] = host
+            prefs[Keys.VTS_PORT] = port
+        }
     }
 
     suspend fun setVtsAuthToken(token: String) {

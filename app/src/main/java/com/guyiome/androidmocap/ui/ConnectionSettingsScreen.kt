@@ -62,7 +62,7 @@ fun ConnectionSettingsScreen(
 ) {
     var vmcHostInput by remember { mutableStateOf(uiState.savedVmcHost.ifBlank { "192.168.1.100" }) }
     var vtsHostInput by remember { mutableStateOf(uiState.savedVtsHost.ifBlank { "192.168.1.100" }) }
-    var vtsPortInput by remember { mutableStateOf(VTubeStudioSender.DEFAULT_PORT.toString()) }
+    var vtsPortInput by remember { mutableStateOf(uiState.savedVtsPort.toString()) }
 
     BackHandler(onBack = onClose)
     Box(
@@ -210,7 +210,7 @@ fun ConnectionSettingsScreen(
                     } else {
                         Button(
                             onClick = {
-                                val port = vtsPortInput.toIntOrNull() ?: VTubeStudioSender.DEFAULT_PORT
+                                val port = vtsPortInput.toIntOrNull()?.takeIf { it in 1..65535 } ?: VTubeStudioSender.DEFAULT_PORT
                                 onConnectVts(vtsHostInput, port)
                             },
                         ) { Text(stringResource(R.string.action_send)) }
