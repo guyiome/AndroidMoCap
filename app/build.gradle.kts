@@ -30,8 +30,7 @@ android {
 
     defaultConfig {
         applicationId = "com.guyiome.androidmocap"
-        // minSdk 30 : couvre l'essentiel du parc actif (~87%, cf. étude de faisabilité),
-        // et ARCore/CameraX/MediaPipe filtrent de toute façon les appareils trop anciens.
+        // minSdk 30 : couvre l'essentiel du parc actif (~87%, cf. étude de faisabilité).
         minSdk = 30
         targetSdk = 37
         versionCode = 6
@@ -55,7 +54,7 @@ android {
         release {
             // Activé le 9 août 2026 (voir AndroidMoCap_revue_technique.md, point 8) : resté
             // désactivé tant qu'aucun appareil n'était disponible pour vérifier sur device que
-            // MediaPipe/ARCore/OSC/kotlinx.serialization (réflexion, JNI, sérialiseurs générés)
+            // MediaPipe/OSC/kotlinx.serialization (réflexion, JNI, sérialiseurs générés)
             // survivent à l'obfuscation -- règles -keep dédiées dans proguard-rules.pro, chacune
             // justifiée, testé réellement sur device avant d'être considéré fiable.
             isMinifyEnabled = true
@@ -132,8 +131,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
-    // Tracking facial : ARCore (pose de tête) + MediaPipe Face Landmarker (52 blendshapes ARKit)
-    implementation(libs.google.ar.core)
+    // Tracking facial : MediaPipe Face Landmarker (pose de tête + 52 blendshapes ARKit)
     implementation(libs.mediapipe.tasks.vision)
 
     // Diffusion réseau : protocole VMC (OSC over UDP), destiné à Blender / Unity (voir point 39 --

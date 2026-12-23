@@ -57,10 +57,8 @@ class CameraController(
         private const val MAX_TRACKED_BITMAPS = 3
 
         // Résolution demandée pour l'analyse ImageAnalysis (donc CameraX/MediaPipe -- n'affecte pas
-        // l'aperçu affiché à l'écran, un usage caméra séparé) -- palier STANDARD/COMPATIBLE
-        // uniquement (OPTIMAL utilise sa propre capture caméra ARCore,
-        // hors de ce fichier). MediaPipe recadre et redimensionne l'image en interne quelle que soit
-        // sa résolution d'entrée (doc officielle Face Landmarker) -- au-delà d'un certain point, plus
+        // l'aperçu affiché à l'écran, un usage caméra séparé). MediaPipe recadre et redimensionne
+        // l'image en interne quelle que soit sa résolution d'entrée (doc officielle Face Landmarker) -- au-delà d'un certain point, plus
         // de pixels ne rapporte donc aucune précision de détection en plus, seulement du coût pur
         // (décodage, copie/rotation du bitmap déjà identifiée comme point chaud, mémoire). Valeur
         // volontairement la même pour les deux paliers plutôt que différenciée -- MediaPipe recadrant
@@ -71,16 +69,6 @@ class CameraController(
         // sur device (mesurer le coût par frame avant/après plutôt que deviner plus loin), même
         // traitement que les autres seuils non calés sur device de ce projet.
         private val CAMERA_ANALYSIS_TARGET_RESOLUTION = Size(640, 480)
-
-        /**
-         * Dimensions (largeur, hauteur) du bitmap final une fois la rotation caméra appliquée --
-         * extrait en fonction pure (aucune dépendance Android) pour être testable en JVM. Ne sert plus
-         * qu'à `ArCoreHeadPoseTracker` : ici, CameraX tourne l'image lui-même.
-         */
-        internal fun rotatedDimensions(width: Int, height: Int, rotationDegrees: Int): Pair<Int, Int> {
-            val swapDimensions = rotationDegrees == 90 || rotationDegrees == 270
-            return if (swapDimensions) height to width else width to height
-        }
     }
 
     private val cameraExecutor: ExecutorService = Executors.newSingleThreadExecutor()

@@ -48,7 +48,7 @@ class FaceLandmarkerHelper(
      * Appelé quand une image ne sert plus, avec le timestamp passé à [detectAsync] pour elle.
      *
      * **Toutes les images y passent, une seule fois** : analysées ou écartées, avec ou sans visage, même après
-     * une erreur. La source caméra compte dessus pour réutiliser leurs bitmaps, voir
+     * une erreur. La caméra compte dessus pour réutiliser leurs bitmaps, voir
      * `CameraController.releaseFrame()` : une image jamais rendue serait une place perdue pour de bon.
      */
     private val onFrameProcessed: (frameTimeMs: Long) -> Unit = {},
@@ -100,7 +100,7 @@ class FaceLandmarkerHelper(
     private val imageOptions = List(4) { ImageProcessingOptions.builder().setRotationDegrees(it * 90).build() }
 
     /**
-     * Le seul fil qui utilise MediaPipe, quelle que soit la source caméra. Celle-ci prépare ainsi l'image
+     * Le seul fil qui utilise MediaPipe. La caméra prépare ainsi l'image
      * suivante pendant le calcul, et [close] sait attendre la fin de celui-ci.
      */
     private val worker = LatestFrameWorker<Frame>(process = ::detect, onDropped = { onFrameProcessed(it.timeMs) })

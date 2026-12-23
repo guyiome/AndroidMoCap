@@ -76,7 +76,7 @@ internal fun tonguePixelRatio(pixelsArgb: IntArray): Float {
 }
 
 /**
- * Calé sur une vraie mesure device (11 août 2026, palier ARCore, un seul éclairage/utilisateur --
+ * Calé sur une vraie mesure device (11 août 2026, images d'ARCore, retiré depuis, un seul éclairage/utilisateur --
  * à revalider dans d'autres conditions) : bouche ouverte sans langue -> ratio 0,81-0,93 (n=64) ;
  * langue tirée -> ratio 0,95-0,99 (n=39), **aucun chevauchement** sur cet essai. 0,93 se place dans
  * l'écart avec une marge des deux côtés. Le mécanisme réel n'est pas "détecter le rose de la langue

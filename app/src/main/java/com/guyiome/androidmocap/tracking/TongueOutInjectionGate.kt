@@ -72,7 +72,7 @@ internal fun TongueOutInjectionState.confirmed(
  * où `embed()` a été sauté par la contre-pression anti-ANR
  * (`MainViewModel.TONGUE_EMBEDDING_MIN_INTERVAL_MS`, ~150ms) passait alors `null` à `next()`,
  * remettant [TongueOutInjectionState.consecutiveOutFrames] à zéro exactement comme une vraie
- * classification négative. Or les frames caméra arrivent à 20-60Hz (16-50ms) tandis qu'une
+ * classification négative. Or les frames caméra arrivent à 20-30Hz (33-50ms) tandis qu'une
  * classification fraîche n'est disponible que toutes les ~150-230ms (mesuré sur device) --
  * presque toutes les frames entre deux tentatives réussies remettaient donc le compteur à zéro
  * avant qu'il puisse jamais atteindre [DEFAULT_TONGUE_OUT_INJECTION_CONSECUTIVE_FRAMES], rendant

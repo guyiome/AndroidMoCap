@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.opengl.GLSurfaceView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Immutable
@@ -39,7 +38,6 @@ import com.guyiome.androidmocap.settings.appLanguageFromTag
 import com.guyiome.androidmocap.settings.DEFAULT_LOW_BATTERY_THRESHOLD_PERCENT
 import com.guyiome.androidmocap.settings.DEFAULT_POWER_SAVE_DELAY_SECONDS
 import com.guyiome.androidmocap.settings.TongueCalibrationStore
-import com.guyiome.androidmocap.tracking.ArCoreHeadPoseTracker
 import com.guyiome.androidmocap.tracking.BlendshapeScore
 import com.guyiome.androidmocap.tracking.applyBlendshapeWeights
 import com.guyiome.androidmocap.tracking.BrowLandmarkIndices
@@ -89,7 +87,6 @@ import com.guyiome.androidmocap.tracking.TierConfig
 import com.guyiome.androidmocap.tracking.next
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
-import com.guyiome.androidmocap.tracking.achievableFrameRate
 import com.guyiome.androidmocap.tracking.aged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +107,7 @@ import java.net.InetAddress
 /**
  * État "froid" : ne change qu'à des rythmes humains (interaction dans les réglages, connexion,
  * calibration...), jamais à chaque frame caméra -- volontairement séparé de [TrackingFrame] (qui
- * lui change à 20-60 Hz) pour que Compose puisse sauter la recomposition des écrans/composants qui
+ * lui change à 20-30 Hz) pour que Compose puisse sauter la recomposition des écrans/composants qui
  * n'ont besoin que de cet état-ci quand seul le tracking progresse. Marqué [Immutable] : bien
  * qu'il contienne des types de collection (Set) que Compose ne considère pas stables par défaut,
  * on ne mute jamais ces collections en place (toujours remplacées via `.copy()`), donc c'est un
@@ -201,14 +198,6 @@ data class MainUiState(
     // désactivé par défaut, comportement historique inchangé (l'overlay disparaît en mode éco)
     // tant que l'utilisateur ne l'active pas lui-même. Voir ui/MeshOverlayVisibility.kt.
     val keepMeshOverlayInPowerSave: Boolean = false,
-    // true si le palier OPTIMAL pilote la caméra via ARCore (voir ArCoreHeadPoseTracker) plutôt
-    // que CameraX -- dans ce cas MainScreen affiche l'overlay du mesh sur fond neutre à la place
-    // de l'aperçu caméra live (ARCore et CameraX ne peuvent pas se partager la caméra). Décidé
-    // dans initializeTracking() selon TierConfig.useArCorePose,
-    // peut repasser à false en cours de route si ARCore s'avère indisponible sur l'appareil malgré
-    // le palier choisi (voir ArCoreHeadPoseTracker.onUnavailable) -- l'app replie alors
-    // silencieusement sur CameraX. Non persisté, dérivé à l'exécution.
-    val usingArCoreCameraSource: Boolean = false,
     // Mémorise (ou non) la sélection de blendshapes affichés d'une session à l'autre -- désactivé
     // par défaut, comportement historique inchangé tant que l'utilisateur ne l'active pas
     // lui-même.
@@ -229,10 +218,9 @@ data class MainUiState(
     // permettent d'exercer des chemins de code qu'un appareil de test donné (ex. haut de gamme,
     // thermiquement irréprochable) ne peut pas naturellement déclencher.
     //
-    // Persistés (comme tierOverride), lus une seule fois au lancement (initializeTracking) : leur
-    // effet ne s'applique qu'au prochain redémarrage complet de l'app, le pipeline caméra/MediaPipe
-    // n'étant jamais reconstruit à chaud.
-    val debugForceArCoreUnavailable: Boolean = false,
+    // Persisté (comme tierOverride), lu une seule fois au lancement (initializeTracking) : son effet
+    // ne s'applique qu'au prochain redémarrage complet de l'app, le pipeline caméra/MediaPipe n'étant
+    // jamais reconstruit à chaud.
     val debugForceGpuUnavailable: Boolean = false,
     // Mock thermique : tri-état (null = capteur réel/automatique, true = forcer throttling, false =
     // forcer non-throttling) -- lu à chaque sondage (startThermalPolling), effet immédiat.
@@ -284,8 +272,8 @@ data class MainUiState(
 )
 
 /**
- * État "chaud" : mis à jour à chaque frame traitée par MediaPipe (jusqu'à 60 Hz sur le palier
- * OPTIMAL). Volontairement séparé de [MainUiState] -- seuls les composants qui en ont réellement
+ * État "chaud" : mis à jour à chaque frame traitée par MediaPipe (20 à 30 Hz selon le palier).
+ * Volontairement séparé de [MainUiState] -- seuls les composants qui en ont réellement
  * besoin (icône "visage détecté", panneau de blendshapes, diagnostics des réglages) le collectent,
  * plutôt que de forcer tout l'écran à se recomposer à ce rythme.
  */
@@ -369,10 +357,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // calibration, faux positif "bouche pressée") sur le
         // moment, ce qui justifiait `true` -- **resté actif par erreur après coup** (laissé à `true`
         // dans un commit du 11 août sans lien avec ce flag, jamais repassé à `false` depuis, retrouvé
-        // le 12 août en creusant une sensation de saccade sur le mesh ARCore -- ce log tourne à
+        // le 12 août en creusant une sensation de saccade sur le mesh affiché -- ce log tourne à
         // chaque frame traitée quand le toggle langue tirée est actif, avec extraction de région +
-        // formatage de chaîne + écriture logcat, un coût réel maintenant plus perceptible avec le
-        // fond caméra live comme référence visuelle).
+        // formatage de chaîne + écriture logcat, un coût réel).
         // Investigation complète du 13 août 2026 : ANR corrigé
         // (contre-pression sur embed()), gate géométrique étage 1 retiré, gate couleur étage 2
         // retiré, seuil d'anti-rebond abaissé à 2 -- confirmé sur device (streak de 48 TONGUE_OUT
@@ -409,12 +396,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var faceLandmarkerHelper: FaceLandmarkerHelper? = null
     private var cameraController: CameraController? = null
-    // Mutuellement exclusif avec cameraController -- l'un des deux est construit dans
-    // initializeTracking() selon TierConfig.useArCorePose, jamais les deux à la fois. Les
-    // callbacks qui doivent router vers "celui qui est actif" (releaseFrame, teardown) appellent
-    // les deux via ?. plutôt que de tester usingArCoreCameraSource : au plus un des deux fait
-    // réellement quelque chose, l'autre est un no-op gratuit sur null.
-    private var arCoreHeadPoseTracker: ArCoreHeadPoseTracker? = null
     private var vmcSender: VmcOscSender? = null
     private var iFacialMocapSender: IFacialMocapSender? = null
     private var vtubeStudioSender: VTubeStudioSender? = null
@@ -432,8 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // de charger un second modèle/réserver un délégué GPU-CPU pour qui ne touche jamais cette
     // fonctionnalité expérimentale. @Volatile : écrit depuis le thread principal (collecteur de
     // réglages, initializeTracking(), close() sur toggle-off/onCleared()) mais lu depuis le thread
-    // d'analyse (handleTrackingResult -> sampleMouthTongueEmbedding) -- même situation
-    // que latestArCoreHeadRotationMatrix ci-dessous, même traitement.
+    // d'analyse (handleTrackingResult -> sampleMouthTongueEmbedding).
     @Volatile private var tongueEmbeddingHelper: TongueEmbeddingHelper? = null
     // Sérialise création/fermeture de tongueEmbeddingHelper depuis que son setup() tourne sur
     // Dispatchers.IO (revue de code du 16 novembre 2026, point 4.3) : deux appelants
@@ -448,9 +428,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // variable locale d'initializeTracking(), jamais stocké ailleurs jusqu'ici).
     private var currentTierConfig: TierConfig? = null
     private var currentDebugForceGpuUnavailable: Boolean = false
-    // Même besoin que currentDebugForceGpuUnavailable ci-dessus, pour la même raison : consulté à
-    // nouveau depuis rebindTrackingPipeline() (voir plus bas) sans repasser par le DataStore.
-    private var currentDebugForceArCoreUnavailable: Boolean = false
     // Chargée une fois (paresseusement, au premier besoin) puis gardée en mémoire -- pas relue à
     // chaque frame, seulement mise à jour après un enregistrement de calibration réussi. @Volatile :
     // écrite sur Dispatchers.IO (chargement initial, sauvegarde de calibration) mais lue depuis le
@@ -477,12 +454,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Pose de tête brute au moment de la calibration : devient le nouveau "zéro" de l'avatar.
     private var headRotationReference: FloatArray = RotationMath.IDENTITY_3X3.copyOf()
     private var lastRawHeadRotationMatrix: FloatArray = RotationMath.IDENTITY_3X3.copyOf()
-    // Dernière pose de tête reçue d'ArCoreHeadPoseTracker (callback appelé depuis le thread GL de
-    // son GLSurfaceView, donc différent du thread d'analyse qui lit ce champ dans
-    // handleTrackingResult -- @Volatile suffit ici, on ne fait qu'échanger la référence du tableau
-    // en entier, jamais le muter en place). null tant qu'ARCore n'a pas encore émis de pose, ou si
-    // ARCore n'est pas la source active.
-    @Volatile private var latestArCoreHeadRotationMatrix: FloatArray? = null
     // Rotation du téléphone au moment de la calibration -- sert à calculer, à chaque frame, de
     // combien le téléphone a tourné TOUT SEUL depuis (mouvement du support/de la main, indépendant
     // du mouvement de la tête), pour l'annuler de la pose de tête envoyée.
@@ -506,10 +477,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // toucher de l'écran (voir onUserInteraction) et à chaque changement de réglage.
     private var powerSaveTimerJob: Job? = null
     // Sondage périodique du throttling thermique (voir startThermalPolling), démarré/arrêté avec le
-    // cycle de vie comme deviceOrientationTracker/arCoreHeadPoseTracker ci-dessus.
+    // cycle de vie comme deviceOrientationTracker ci-dessus.
     private var thermalPollingJob: Job? = null
-    // Débit nominal du palier choisi, borné à celui de la caméra (achievableFrameRate) -- mémorisé pour servir de référence à
-    // chaque sondage thermique (voir ThermalThrottleState.next), constant pour toute la session.
+    // Débit nominal du palier choisi -- mémorisé pour servir de référence à chaque sondage thermique
+    // (voir ThermalThrottleState.next), constant pour toute la session.
     private var nominalTargetFps: Int = 0
     private var thermalThrottleState = ThermalThrottleState.initial(nominalFps = 0)
     // Moyenne mobile de inferenceTimeMs (voir InferenceLoadMonitor.kt) -- alimente
@@ -524,9 +495,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // pendant une session où l'utilisateur enchaînait des mouvements de mâchoire/lèvres rapides et
     // variés pour tester la cascade : rien ne limitait jusqu'ici la fréquence d'appel de embed(),
     // qui tournait à chaque frame franchissant les étages 1+2 -- jusqu'au débit caméra complet
-    // (30-60 Hz) si les portes restaient ouvertes en continu. Même famille de correctif que
-    // ArCoreHeadPoseTracker.MAX_PENDING_CONVERSIONS (contre-pression explicite plutôt que
-    // d'espérer que ça ne pose jamais problème). Voir son utilisation plus bas.
+    // si les portes restaient ouvertes en continu. Voir son utilisation plus bas.
     private var tongueEmbeddingLastCallTimestampMs: Long? = null
     // Le chargement unique du pipeline (loadTrackingPipeline()), lancé dans viewModelScope au
     // premier appel d'initializeTracking() et seulement attendu par les suivants. Remplace le
@@ -635,11 +604,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Même logique que tierOverride ci-dessus -- collecté en continu pour l'affichage
             // Diagnostics, appliqué au pipeline seulement au prochain lancement (voir
             // initializeTracking, first()).
-            appSettingsStore.debugForceArCoreUnavailable.collect { forced ->
-                _uiState.update { it.copy(debugForceArCoreUnavailable = forced) }
-            }
-        }
-        viewModelScope.launch {
             appSettingsStore.debugForceGpuUnavailable.collect { forced ->
                 _uiState.update { it.copy(debugForceGpuUnavailable = forced) }
             }
@@ -779,12 +743,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // via setApplicationLocales(), mais aussi tout autre changement de configuration non
         // déclaré dans android:configChanges -- taille de police, thème sombre/clair,
         // redimensionnement multi-fenêtre...) alors que ce ViewModel, lui, a survécu (comportement
-        // normal d'AndroidX). Sans ce rebind, la source caméra restait liée à l'ancien lifecycle,
-        // désormais DESTROYED : CameraX se délie tout seul dessus, et côté ARCore la session restait
-        // indéfiniment en pause faute d'un nouvel appel à start() (l'observer ON_START/ON_STOP
-        // n'existait que sur l'ancien lifecycleOwner). Confirmé sur device (palier OPTIMAL) : aperçu
-        // et overlay figés pour de bon après un changement de langue, seul un redémarrage complet
-        // de l'app s'en remettait.
+        // normal d'AndroidX). Sans ce rebind, la caméra restait liée à l'ancien lifecycle, désormais
+        // DESTROYED, et CameraX s'en délie tout seul : plus aucune image après un changement de langue,
+        // jusqu'au redémarrage de l'app.
         if (lifecycleOwner !== trackingLifecycleOwner) {
             rebindTrackingPipeline(lifecycleOwner)
         }
@@ -795,9 +756,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // n'est pas suspend et retourne avant la toute première frame -- simplification acceptée
         // (écran de chargement volontairement simple) plutôt que d'attendre un signal plus tardif
         // comme la première frame réellement traitée. Sans effet après le premier appel (déjà faux).
-        // Après le rebind, pas avant : côté OPTIMAL, l'AndroidView de MainScreen n'apparaît qu'une
-        // fois ce flag à faux, et son factory (attachTo(), setRenderer()) a besoin que
-        // arCoreHeadPoseTracker existe déjà -- voir le kdoc de rebindTrackingPipeline().
+        // Après le rebind, pas avant : l'aperçu n'apparaît qu'une fois la caméra construite.
         _uiState.update { it.copy(isInitializing = false) }
     }
 
@@ -811,31 +770,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Synchronisé ici de façon anticipée/bloquante (pas seulement via le collecteur réactif de
         // logLevel dans init{}, qui pourrait ne pas encore avoir livré sa première valeur à ce
         // stade) -- pour que tous les logs de démarrage qui suivent (palier retenu ci-dessous,
-        // démarrage de session ARCore...) respectent déjà le bon niveau. Même classe de bug que
-        // celui trouvé sur le tout premier log ARCore, où le niveau par défaut (ERROR) était encore
-        // actif au moment du log -- corrigé une bonne fois ici plutôt
-        // que par patch au cas par cas.
+        // liaison de la caméra...) respectent déjà le bon niveau. Émis plus tôt, ils étaient perdus : le
+        // niveau par défaut (ERROR) était encore actif.
         AppLog.setMinimumPersistedLevel(appSettingsStore.logLevel.first())
         AppLog.i(TAG, "Démarrage de l'app, version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
 
         val context = getApplication<Application>()
         // Hors thread principal (revue de code du 16 novembre 2026, point 4.3) : cette fonction
         // tourne sur Main (viewModelScope, et avant lui le LaunchedEffect de MainScreen), et y
-        // enchaînait jusqu'ici des appels bloquants -- détection des capacités (ArCoreApk.checkAvailability() peut impliquer un
-        // aller-retour IPC vers Play Services), énumération des interfaces réseau, et surtout le
-        // chargement du modèle MediaPipe + compilation du délégué GPU (helper.setup() plus bas), la
-        // seule étape réellement longue. Conséquences : la barre de LoadingScreen ne pouvait pas
+        // enchaînait jusqu'ici des appels bloquants -- détection des capacités, énumération des
+        // interfaces réseau, et surtout le chargement du modèle MediaPipe + compilation du délégué GPU
+        // (helper.setup() plus bas), la seule étape réellement longue. Conséquences : la barre de LoadingScreen ne pouvait pas
         // s'animer pendant la seule étape qu'elle est censée couvrir, et un setup() de plus de cinq
         // secondes sur un appareil lent (COMPATIBLE, délégué CPU) était un ANR -- même famille que
         // celui déjà rencontré sur embed() le 13 août 2026. Chaque hop IO est délimité au strict
         // nécessaire : rebindTrackingPipeline() reste sur Main (addObserver() l'exige, et la
-        // construction CameraX/ARCore y est déjà validée sur device).
+        // construction de la caméra y est déjà validée sur device).
         val capabilities = withContext(Dispatchers.IO) { DeviceCapabilityDetector.detect(context) }
         val tierOverride = appSettingsStore.tierOverride.first()
-        // Mocks de debug (voir MainUiState.debugForceArCoreUnavailable/debugForceGpuUnavailable,
-        // AppSettingsStore, AdvancedSettingsScreen) -- lus une seule fois ici, même contrainte que
-        // tierOverride : pas de reconstruction à chaud du pipeline caméra/MediaPipe.
-        val debugForceArCoreUnavailable = appSettingsStore.debugForceArCoreUnavailable.first()
+        // Mock de debug (voir MainUiState.debugForceGpuUnavailable, AppSettingsStore,
+        // AdvancedSettingsScreen) -- lu une seule fois ici, même contrainte que tierOverride : pas de
+        // reconstruction à chaud du pipeline caméra/MediaPipe.
         val debugForceGpuUnavailable = appSettingsStore.debugForceGpuUnavailable.first()
         val tierConfig = TrackingTierSelector.select(capabilities, tierOverride)
         AppLog.i(
@@ -843,11 +798,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Palier retenu : ${tierConfig.tier}" +
                 if (tierOverride != null) " (forcé manuellement)" else " (sélection automatique)",
         )
-        nominalTargetFps = achievableFrameRate(tierConfig.targetFps)
+        nominalTargetFps = tierConfig.targetFps
         thermalThrottleState = ThermalThrottleState.initial(nominalFps = nominalTargetFps)
         currentTierConfig = tierConfig
         currentDebugForceGpuUnavailable = debugForceGpuUnavailable
-        currentDebugForceArCoreUnavailable = debugForceArCoreUnavailable
         // Course d'initialisation corrigée le 11 août 2026, confirmée sur device : le collecteur
         // tongueOutDetectionEnabled (init{}) se déclenche dès la création du ViewModel, AVANT que
         // initializeTracking() (suspend fun, appelée depuis un LaunchedEffect côté UI donc après
@@ -878,15 +832,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             forceGpuUnavailable = debugForceGpuUnavailable,
             uprightQuarterTurns = { deviceOrientationTracker?.uprightQuarterTurns ?: 0 },
             onResult = ::handleTrackingResult,
-            // Signal de "frame terminé" (voir FaceLandmarkerHelper.onFrameProcessed) -- permet à la
-            // source caméra active (CameraController OU ArCoreHeadPoseTracker, jamais les deux) de savoir quand
-            // une image de son pool de réutilisation redevient libre, sans jamais écraser une
-            // image encore en cours d'analyse côté MediaPipe. Les deux appels sûrs (?.) ci-dessous
-            // : un seul des deux fait quelque chose, l'autre est un no-op sur null.
-            onFrameProcessed = { frameTimeMs ->
-                cameraController?.releaseFrame(frameTimeMs)
-                arCoreHeadPoseTracker?.releaseFrame(frameTimeMs)
-            },
+            // Dit à la caméra quelle image de son pool redevient libre, voir FaceLandmarkerHelper.
+            onFrameProcessed = { frameTimeMs -> cameraController?.releaseFrame(frameTimeMs) },
             onError = ::handleError,
         )
         // Chargement du modèle + délégué GPU hors thread principal (voir le commentaire en tête de
@@ -913,23 +860,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * (Re)lie tout ce qui est spécifiquement porté par [lifecycleOwner] : la source caméra CameraX
      * (`CameraController`, qui se lie à un lifecycle une fois pour toutes via `bindToLifecycle` et
      * ne peut donc pas être réutilisée pour un autre owner, voir son kdoc `stop()`), et l'observer
-     * ON_START/ON_STOP (gyroscope, sondage thermique, reprise/pause d'ARCore). Appelée par
+     * ON_START/ON_STOP (gyroscope, sondage thermique). Appelée par
      * [initializeTracking] une fois le chargement terminé, la première fois puis à nouveau chaque
      * fois qu'un *nouveau* lifecycleOwner apparaît plus tard (comparaison par identité avec
      * [trackingLifecycleOwner]).
-     *
-     * **`arCoreHeadPoseTracker`, volontairement, n'est jamais recréé ici.** Contrairement à
-     * `CameraController`, il est construit avec `getApplication()` (jamais l'Activity) et ne tient
-     * donc aucune référence à un lifecycle -- rien à reconstruire pour un nouveau lifecycleOwner. Le
-     * reconstruire ici casserait aussi une contrainte de `GLSurfaceView` : `setRenderer()` (dans
-     * `attachTo()`, appelé depuis le `factory` de l'`AndroidView` côté `MainScreen`, *avant* que la
-     * vue ne soit attachée à la fenêtre) doit précéder la création de la surface -- si `factory`
-     * tourne (comme c'est le cas ici) avant que ce rebind asynchrone n'ait eu la main, une nouvelle
-     * instance n'existerait pas encore pour lui. Confirmé sur device : la première tentative de ce
-     * correctif reconstruisait `arCoreHeadPoseTracker` ici, provoquant un
-     * `NullPointerException: GLSurfaceView$GLThread.surfaceCreated() on a null object reference`
-     * (`setRenderer()` jamais appelé sur la bonne instance) -- aperçu et overlay figés comme avant,
-     * mais pour une raison différente du bug d'origine.
      */
     private fun rebindTrackingPipeline(lifecycleOwner: LifecycleOwner) {
         val context = getApplication<Application>()
@@ -945,75 +879,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             AppLog.i(TAG, "Activity recréée (changement de langue ou autre config), rattachement du pipeline de tracking")
         }
 
-        if (tierConfig.useArCorePose && !currentDebugForceArCoreUnavailable) {
-            // Construit une seule fois (premier appel, tier OPTIMAL) -- voir le kdoc ci-dessus pour
-            // pourquoi un rebind ultérieur ne doit PAS recréer cette instance.
-            if (arCoreHeadPoseTracker == null) {
-                val arCoreTracker = ArCoreHeadPoseTracker(
-                    context = context,
-                    onFrame = { image, timestampMs -> faceLandmarkerHelper?.detectAsync(image, timestampMs) },
-                    onHeadPoseRotationMatrix = { matrix -> latestArCoreHeadRotationMatrix = matrix },
-                    onError = ::handleError,
-                    // Repli automatique et silencieux sur CameraX si Augmented Faces s'avère
-                    // indisponible à l'usage malgré le palier OPTIMAL choisi (ARCore non installé,
-                    // appareil incompatible, config caméra frontale refusée...) -- pas d'erreur
-                    // affichée à l'utilisateur pour ce cas précis : c'est un repli attendu, pas une panne.
-                    onUnavailable = { message ->
-                        AppLog.w(TAG, "ARCore indisponible, repli sur CameraX : $message")
-                        // close() avant de nuller la référence -- sans ça, imageProcessingExecutor
-                        // (thread dédié créé dès la construction, avant même start()) fuyait pour le
-                        // reste de la session (relecture du 7 août 2026).
-                        arCoreHeadPoseTracker?.close()
-                        arCoreHeadPoseTracker = null
-                        _uiState.update { it.copy(usingArCoreCameraSource = false) }
-                        // trackingLifecycleOwner (champ, toujours à jour) plutôt que le paramètre
-                        // lifecycleOwner capturé ici : ce callback peut se déclencher bien après un
-                        // rebind ultérieur, l'owner capturé à la construction serait alors périmé.
-                        cameraController = createCameraController(context, trackingLifecycleOwner!!, tierConfig)
-                    },
-                    initialTargetFps = tierConfig.targetFps,
-                )
-                arCoreHeadPoseTracker = arCoreTracker
-                _uiState.update { it.copy(usingArCoreCameraSource = true) }
-                // Tenté tout de suite (pas seulement sur ON_START ci-dessous) : appelé une seconde
-                // fois sans risque quand l'observer ON_START se déclenche (Session.resume() sur une
-                // session déjà reprise est un no-op documenté côté ARCore) -- le but ici est de
-                // détecter tout de suite une indisponibilité (onUnavailable ci-dessus) pendant qu'on
-                // est encore dans initializeTracking(), plutôt que de découvrir le repli plus tard.
-                arCoreTracker.start()
-            }
-        } else {
-            if (tierConfig.useArCorePose && currentDebugForceArCoreUnavailable) {
-                AppLog.w(TAG, "Mock de debug : ARCore forcé indisponible, repli CameraX simulé.")
-            }
-            // CameraController, lui, EST lié au lifecycleOwner (bindToLifecycle) et doit donc être
-            // reconstruit à chaque nouvel owner -- stop() arrête un executor non redémarrable
-            // (voir son kdoc), l'ancienne instance ne peut donc pas être réutilisée telle quelle.
-            cameraController?.stop()
-            cameraController = createCameraController(context, lifecycleOwner, tierConfig)
-        }
+        // CameraController est lié au lifecycleOwner (bindToLifecycle) et doit donc être reconstruit à
+        // chaque nouvel owner -- stop() arrête un executor non redémarrable (voir son kdoc), l'ancienne
+        // instance ne peut pas être réutilisée telle quelle.
+        cameraController?.stop()
+        cameraController = createCameraController(context, lifecycleOwner, tierConfig)
 
         // Le capteur gyroscope tourne en continu tant qu'il est enregistré -- sans rattachement au
         // cycle de vie, il continuait à écouter même l'app mise en arrière-plan (contrairement à
         // CameraX, qui se coupe déjà tout seul via bindToLifecycle). On ne le garde actif qu'entre
-        // ON_START et ON_STOP, comme le fait CameraX pour la caméra -- même principe étendu ici à
-        // ArCoreHeadPoseTracker, qui doit lui aussi être explicitement pausé/repris (contrairement
-        // à CameraController, dont le cycle de vie est déjà géré par CameraX via bindToLifecycle).
-        // Reconstruit à chaque rebind (contrairement à arCoreHeadPoseTracker) : pas de contrainte
-        // GLSurfaceView ici, et l'ancien était de toute façon déjà arrêté par l'observer précédent
-        // sur l'ancien lifecycleOwner (ON_STOP, lors de la destruction de l'ancienne Activity).
+        // ON_START et ON_STOP, comme le fait CameraX pour la caméra. Reconstruit à chaque rebind :
+        // l'ancien est déjà arrêté par l'observer précédent sur l'ancien lifecycleOwner (ON_STOP, lors
+        // de la destruction de l'ancienne Activity).
         val tracker = DeviceOrientationTracker(context, imageRotation = { cameraController?.imageRotation ?: 0 })
         deviceOrientationTracker = tracker
         lifecycleOwner.lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     tracker.start()
-                    arCoreHeadPoseTracker?.start()
                     startThermalPolling(context)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     tracker.stop()
-                    arCoreHeadPoseTracker?.stop()
                     thermalPollingJob?.cancel()
                     // La pose en cours est perdue : la reprendre au retour la clôturerait d'un coup, avec
                     // une seule image prise au mauvais moment.
@@ -1027,12 +914,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Sondage périodique du throttling thermique (voir [DeviceCapabilityDetector.isThermalThrottling])
      * pendant que la capture est active -- réduit le débit cible en cas de chauffe
-     * ([ThermalThrottleState.next], remonte automatiquement dès qu'elle retombe), via les mêmes
-     * points d'entrée déjà prévus pour un ajustement à chaud (`CameraController`/
-     * `ArCoreHeadPoseTracker.setTargetFps`). Ne touche ni au délégué GPU/CPU ni à la source caméra
-     * -- décision explicite de ne pas reconstruire le pipeline caméra/MediaPipe à chaud, même
-     * principe que le sélecteur de palier manuel (voir TrackingTierSelector). Démarré/arrêté avec
-     * le cycle de vie (ON_START/ON_STOP), comme deviceOrientationTracker/arCoreHeadPoseTracker.
+     * ([ThermalThrottleState.next], remonte automatiquement dès qu'elle retombe), via
+     * `CameraController.setTargetFps`. Ne touche pas au délégué GPU/CPU -- décision explicite de ne pas
+     * reconstruire le pipeline caméra/MediaPipe à chaud, même principe que le sélecteur de palier manuel
+     * (voir TrackingTierSelector). Démarré/arrêté avec le cycle de vie (ON_START/ON_STOP), comme
+     * deviceOrientationTracker.
      */
     private fun startThermalPolling(context: Context) {
         thermalPollingJob?.cancel()
@@ -1055,7 +941,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 cameraController?.setTargetFps(thermalThrottleState.currentFps)
-                arCoreHeadPoseTracker?.setTargetFps(thermalThrottleState.currentFps)
                 _uiState.update {
                     it.copy(
                         isThermalThrottling = thermalThrottleState.isThrottling,
@@ -1080,24 +965,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onError = ::handleError,
     )
 
-    /**
-     * À appeler avec le [GLSurfaceView] hébergé côté Compose ([MainScreen]) quand
-     * [MainUiState.usingArCoreCameraSource] est actif -- requis par ARCore, qui ne peut piloter la
-     * caméra qu'à travers une texture GL (voir [ArCoreHeadPoseTracker.attachTo]). No-op si ARCore
-     * n'est pas la source active (ex. repli CameraX déjà effectué).
-     *
-     * Doit être appelé depuis le `factory` de l'`AndroidView` qui héberge ce `glSurfaceView`, pas
-     * depuis un effet asynchrone (`LaunchedEffect`) -- `attachTo()` appelle
-     * `GLSurfaceView.setRenderer()`, qui **doit** précéder l'attachement de la vue à la fenêtre
-     * (contrainte du framework), et `factory` est le seul point qui s'exécute avant cet attachement.
-     * [arCoreHeadPoseTracker] survit lui-même à une recréation d'Activity (voir le kdoc de
-     * [rebindTrackingPipeline]), donc `factory` retrouve toujours une instance valide, y compris
-     * juste après un changement de langue.
-     */
-    fun attachArCoreSurface(glSurfaceView: GLSurfaceView) {
-        arCoreHeadPoseTracker?.attachTo(glSurfaceView)
-    }
-
     fun startCamera(previewView: PreviewView) {
         cameraController?.start(previewView)
         // Réapplique l'état courant du mode économie d'énergie (chargé depuis les réglages,
@@ -1106,17 +973,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun handleTrackingResult(result: FaceTrackingResult) {
-        // En palier OPTIMAL avec ARCore actif, la pose de tête vient d'ArCoreHeadPoseTracker
-        // (callback onHeadPoseRotationMatrix, thread GL séparé -- voir latestArCoreHeadRotationMatrix)
-        // plutôt que de MediaPipe (facialTransformationMatrixes(), toujours calculée par
-        // FaceLandmarkerHelper mais ignorée ici dans ce cas).
-        // Repli sur la matrice MediaPipe tant qu'ARCore n'a pas encore émis de pose (ex. tout
-        // premier frame après le démarrage de la session).
-        lastRawHeadRotationMatrix = if (_uiState.value.usingArCoreCameraSource) {
-            latestArCoreHeadRotationMatrix ?: result.headRotationMatrix
-        } else {
-            result.headRotationMatrix
-        }
+        lastRawHeadRotationMatrix = result.headRotationMatrix
 
         // Pas de calibration manuelle encore faite : on prend la toute première pose détectée
         // comme "zéro" par défaut, plutôt que d'envoyer une pose brute (relative à l'angle brut
@@ -1171,7 +1028,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 faceDetected = result.faceDetected,
             )
             // Ne pousse dans _uiState que si flagged change réellement -- pas de mise à jour de
-            // l'état froid à 20-60 Hz, même discipline hot/cold que le reste de ce fichier.
+            // l'état froid à 20-30 Hz, même discipline hot/cold que le reste de ce fichier.
             if (nextAnomalyState.flagged != calibrationAnomalyState.flagged) {
                 _uiState.update { it.copy(calibrationAnomalyFlagged = nextAnomalyState.flagged) }
             }
@@ -1470,7 +1327,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // (TONGUE_EMBEDDING_MIN_INTERVAL_MS, ~150ms) remettait le compteur à zéro comme une
             // vraie classification négative, alors qu'aucune classification n'avait été tentée --
             // rendait la confirmation à 2 frames consécutives quasi impossible dès que la caméra
-            // tourne plus vite que le throttle (20-60Hz typique contre ~150-230ms entre deux
+            // tourne plus vite que le throttle (20-30Hz typique contre ~150-230ms entre deux
             // tentatives réussies mesuré sur device), malgré une classification qui revenait
             // pourtant correctement et régulièrement TONGUE_OUT. Voir kdoc de
             // tongueOutInjectionShouldUpdate().
@@ -1518,10 +1375,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Image de la bouche, découpée et redressée ([mouthCrop]/[renderMouthBitmap]), commune aux étages 2
      * et 3 de la cascade langue tirée. `null` si le recadrage est impossible (landmarks insuffisants,
      * visage trop loin ou bouche hors champ) ou si le bitmap du frame correspondant n'est plus
-     * disponible. Essaie `cameraController` (palier CameraX) puis `arCoreHeadPoseTracker` (palier
-     * OPTIMAL) -- mutuellement exclusifs (voir leur déclaration), au plus un des deux renvoie un
-     * bitmap. Glue Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
-     * `CameraController`/`ArCoreHeadPoseTracker` touchant `Bitmap`/`Canvas`.
+     * disponible. Glue Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
+     * `CameraController` touchant `Bitmap`/`Canvas`.
      */
     private fun sampleMouthBitmap(
         frameTimeMs: Long,
@@ -1531,9 +1386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sizePx: Int = MOUTH_BITMAP_SIZE_PX,
     ): Bitmap? {
         val crop = mouthCrop(landmarks, imageWidthPx, imageHeightPx) ?: return null
-        val bitmap = cameraController?.peekPooledBitmap(frameTimeMs)
-            ?: arCoreHeadPoseTracker?.peekLastBitmap(frameTimeMs)
-            ?: return null
+        val bitmap = cameraController?.peekPooledBitmap(frameTimeMs) ?: return null
         return renderMouthBitmap(bitmap, crop, sizePx)
     }
 
@@ -1924,14 +1777,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // --- Mocks de debug (panneau caché de AdvancedSettingsScreen) ---
 
     /**
-     * Mock de debug : force le repli CameraX au palier OPTIMAL même si ARCore est supporté --
-     * persisté, ne s'applique qu'au prochain lancement (voir MainUiState.debugForceArCoreUnavailable).
+     * Mock de debug : force le repli CPU même si le délégué GPU est disponible -- persisté, ne s'applique
+     * qu'au prochain lancement (voir MainUiState.debugForceGpuUnavailable).
      */
-    fun setDebugForceArCoreUnavailable(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setDebugForceArCoreUnavailable(enabled) }
-    }
-
-    /** Mock de debug : force le repli CPU même si le délégué GPU est disponible -- persisté, même contrainte. */
     fun setDebugForceGpuUnavailable(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setDebugForceGpuUnavailable(enabled) }
     }
@@ -1946,7 +1794,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Réinitialise en un seul geste les trois mocks de debug -- accessible depuis le panneau
+     * Réinitialise en un seul geste les deux mocks de debug -- accessible depuis le panneau
      * déverrouillé ET depuis l'indicateur toujours visible (voir AdvancedSettingsScreen), sans avoir à
      * refaire le geste de déverrouillage juste pour "réparer" un mock resté actif par erreur.
      */
@@ -1987,13 +1835,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun enterPowerSave() {
         _uiState.update { it.copy(isPowerSaveActive = true) }
         cameraController?.setPreviewEnabled(false)
-        arCoreHeadPoseTracker?.setBackgroundRenderingEnabled(false)
     }
 
     private fun exitPowerSave() {
         _uiState.update { it.copy(isPowerSaveActive = false) }
         cameraController?.setPreviewEnabled(true)
-        arCoreHeadPoseTracker?.setBackgroundRenderingEnabled(true)
     }
 
     /**
@@ -2286,8 +2132,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         cameraController?.stop()
-        arCoreHeadPoseTracker?.stop()
-        arCoreHeadPoseTracker?.close()
         faceLandmarkerHelper?.close()
         tongueEmbeddingHelper?.close()
         vmcSender?.close()

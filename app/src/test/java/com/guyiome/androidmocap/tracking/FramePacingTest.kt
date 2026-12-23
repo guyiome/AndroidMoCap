@@ -7,7 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Couvre [isFrameDue], [achievableFrameRate] et [steadyFrameRate] -- purs, JVM. */
+/** Couvre [isFrameDue] et [steadyFrameRate] -- purs, JVM. */
 class FramePacingTest {
 
     /** Rejoue une caméra qui livre une image à chaque instant de [arrivalsMs]. */
@@ -39,9 +39,9 @@ class FramePacingTest {
 
     @Test
     fun `la chauffe saute vraiment des images, quel que soit le palier -- non-regression`() {
-        val capabilities = DeviceCapabilities(arCoreSupported = true, mediaPerformanceClass = 31, cpuCoreCount = 8, totalRamMb = 8000)
+        val capabilities = DeviceCapabilities(mediaPerformanceClass = 31, cpuCoreCount = 8, totalRamMb = 8000)
         for (tier in TrackingTier.entries) {
-            val nominal = achievableFrameRate(TrackingTierSelector.select(capabilities, override = tier).targetFps)
+            val nominal = TrackingTierSelector.select(capabilities, override = tier).targetFps
             val throttled = ThermalThrottleState.initial(nominal).next(nominal, isThermalThrottling = true).currentFps
             val before = acceptedCount(camera(CAMERA_FRAME_RATE), nominal)
             val after = acceptedCount(camera(CAMERA_FRAME_RATE), throttled)

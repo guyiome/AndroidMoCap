@@ -4,7 +4,6 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
-import com.google.ar.core.ArCoreApk
 
 /**
  * Photo instantanée des capacités de l'appareil, utilisée par [com.guyiome.androidmocap.tracking.TrackingTierSelector]
@@ -12,8 +11,6 @@ import com.google.ar.core.ArCoreApk
  * sur un appareil "non premium".
  */
 data class DeviceCapabilities(
-    /** ARCore est installé et supporté matériellement (indépendamment du support spécifique d'Augmented Faces). */
-    val arCoreSupported: Boolean,
     /** Classe de performance officielle Android (API 31+, sinon 0 = inconnue -> on retombe sur l'heuristique RAM/cœurs). */
     val mediaPerformanceClass: Int,
     val cpuCoreCount: Int,
@@ -28,13 +25,6 @@ data class DeviceCapabilities(
 object DeviceCapabilityDetector {
 
     fun detect(context: Context): DeviceCapabilities {
-        val arCoreSupported = try {
-            ArCoreApk.getInstance().checkAvailability(context).isSupported
-        } catch (e: Exception) {
-            // ARCore absent du device (Play Services for AR non installable) : on continue sans lui.
-            false
-        }
-
         val performanceClass = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.VERSION.MEDIA_PERFORMANCE_CLASS
         } else {
@@ -47,7 +37,6 @@ object DeviceCapabilityDetector {
         val totalRamMb = (memInfo.totalMem / (1024 * 1024))
 
         return DeviceCapabilities(
-            arCoreSupported = arCoreSupported,
             mediaPerformanceClass = performanceClass,
             cpuCoreCount = Runtime.getRuntime().availableProcessors(),
             totalRamMb = totalRamMb,

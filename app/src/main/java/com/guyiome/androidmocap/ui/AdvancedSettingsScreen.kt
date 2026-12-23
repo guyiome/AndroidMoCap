@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.guyiome.androidmocap.BuildConfig
 import com.guyiome.androidmocap.R
 import com.guyiome.androidmocap.logging.LogLevel
-import com.guyiome.androidmocap.tracking.TierCompatibility
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
 
@@ -75,7 +74,6 @@ fun AdvancedSettingsScreen(
     hasLogsToShare: Boolean,
     onClose: () -> Unit,
     onSetTierOverride: (TrackingTier?) -> Unit,
-    onSetDebugForceArCoreUnavailable: (Boolean) -> Unit,
     onSetDebugForceGpuUnavailable: (Boolean) -> Unit,
     onSetDebugThermalOverride: (Boolean?) -> Unit,
     onResetDebugOverrides: () -> Unit,
@@ -85,9 +83,7 @@ fun AdvancedSettingsScreen(
     BackHandler(onBack = onClose)
     // État local, volontairement non hoisté au ViewModel/persisté -- voir kdoc de DebugPanelUnlockState.
     var debugUnlock by remember { mutableStateOf(DebugPanelUnlockState()) }
-    val anyDebugOverrideActive = uiState.debugForceArCoreUnavailable ||
-        uiState.debugForceGpuUnavailable ||
-        uiState.debugThermalOverride != null
+    val anyDebugOverrideActive = uiState.debugForceGpuUnavailable || uiState.debugThermalOverride != null
 
     Box(
         modifier = Modifier
@@ -171,25 +167,19 @@ fun AdvancedSettingsScreen(
                     onClick = { onSetTierOverride(null) },
                     label = { Text(stringResource(R.string.diagnostics_tier_override_auto)) },
                 )
-                // Garde-fou : un palier réellement incompatible avec l'appareil (ex. OPTIMAL sans
-                // ARCore -- déclencherait de toute façon le repli silencieux déjà en place, autant
-                // l'empêcher clairement) désactive sa puce plutôt que de laisser sélectionner
-                // quelque chose qui ne fera pas ce que l'utilisateur croit. Un simple risque de
-                // performance reste sélectionnable, juste signalé par une icône d'avertissement --
-                // même code couleur que BlendshapesScreen pour les blendshapes peu fiables.
+                // Un palier plus exigeant que l'automatique reste sélectionnable, juste signalé par une icône
+                // d'avertissement -- même code couleur que BlendshapesScreen pour les blendshapes peu fiables.
                 val capabilities = uiState.capabilities
                 TrackingTier.entries.forEach { tier ->
                     Spacer(Modifier.width(8.dp))
-                    val compatibility = capabilities?.let { TrackingTierSelector.compatibility(tier, it) }
-                        ?: TierCompatibility.OK
+                    val risky = capabilities != null && TrackingTierSelector.isMoreDemandingThanAutomatic(tier, capabilities)
                     FilterChip(
                         selected = uiState.tierOverride == tier,
                         onClick = { onSetTierOverride(tier) },
-                        enabled = compatibility != TierCompatibility.INCOMPATIBLE,
                         label = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(tier.name)
-                                if (compatibility == TierCompatibility.PERFORMANCE_RISK) {
+                                if (risky) {
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
                                         imageVector = Icons.Filled.WarningAmber,
@@ -223,22 +213,6 @@ fun AdvancedSettingsScreen(
                 color = Color.White,
             )
             Text(stringResource(R.string.diagnostics_inference_latency, inferenceTimeMs), color = Color.White)
-            // Source caméra actuelle -- utile pour vérifier sur device si le repli silencieux
-            // CameraX (ArCoreHeadPoseTracker.onUnavailable) s'est déclenché malgré le palier
-            // OPTIMAL choisi. Sans objet pour les autres paliers (toujours CameraX).
-            if (uiState.tier == TrackingTier.OPTIMAL) {
-                Text(
-                    stringResource(
-                        R.string.diagnostics_camera_source,
-                        if (uiState.usingArCoreCameraSource) {
-                            stringResource(R.string.diagnostics_camera_source_arcore)
-                        } else {
-                            stringResource(R.string.diagnostics_camera_source_camerax)
-                        },
-                    ),
-                    color = Color.White,
-                )
-            }
             Text(
                 if (uiState.isCalibrated) {
                     stringResource(R.string.diagnostics_calibrated)
@@ -332,34 +306,7 @@ fun AdvancedSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                 )
 
-                // Mock ARCore indisponible -- persisté, s'applique au prochain lancement.
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    stringResource(R.string.diagnostics_debug_arcore_unavailable_label),
-                    color = Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Row(modifier = Modifier.padding(top = 4.dp)) {
-                    FilterChip(
-                        selected = !uiState.debugForceArCoreUnavailable,
-                        onClick = { onSetDebugForceArCoreUnavailable(false) },
-                        label = { Text(stringResource(R.string.diagnostics_debug_override_off)) },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilterChip(
-                        selected = uiState.debugForceArCoreUnavailable,
-                        onClick = { onSetDebugForceArCoreUnavailable(true) },
-                        label = { Text(stringResource(R.string.diagnostics_debug_override_on)) },
-                    )
-                }
-                Text(
-                    stringResource(R.string.diagnostics_debug_relaunch_hint),
-                    color = Color.White.copy(alpha = 0.5f),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-
-                // Mock délégué GPU indisponible -- même forme, même contrainte de relance.
+                // Mock délégué GPU indisponible -- persisté, s'applique au prochain lancement.
                 Spacer(Modifier.height(12.dp))
                 Text(
                     stringResource(R.string.diagnostics_debug_gpu_unavailable_label),

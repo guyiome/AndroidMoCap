@@ -30,7 +30,7 @@ body:
       options:
         - COMPATIBLE
         - STANDARD
-        - OPTIMAL
+        - OPTIMAL (0.3.3 and older)
         - Not sure
     validations:
       required: true

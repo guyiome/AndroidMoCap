@@ -4,8 +4,7 @@ package com.guyiome.androidmocap.tracking
 private const val EARLY_FRAME_TOLERANCE = 0.25f
 
 /**
- * `true` si assez de temps a passé depuis la dernière image traitée pour tenir [targetFps] -- commun aux
- * deux sources caméra (`CameraController`, `ArCoreHeadPoseTracker`).
+ * `true` si assez de temps a passé depuis la dernière image traitée pour tenir [targetFps].
  *
  * La tolérance n'est pas du confort : une caméra à 30 images/s en livre une toutes les 33,3 ms, à
  * quelques millisecondes près. Exiger 33 ms pile, comme avant le 23 décembre 2026, rejetait celles
@@ -17,13 +16,6 @@ internal fun isFrameDue(elapsedSinceLastMs: Long, targetFps: Int): Boolean =
 
 /** Cadence demandée à la caméra, quel que soit le palier : celui-ci ne fait que trier ensuite. */
 internal const val CAMERA_FRAME_RATE = 30
-
-/**
- * Cadence qu'un palier visant [targetFps] atteint vraiment : la caméra n'en livre pas plus de
- * [CAMERA_FRAME_RATE]. Base de la réduction en cas de chauffe : sans cette borne, la moitié des 60 du
- * palier OPTIMAL vaut la cadence de la caméra, et plus aucune image n'est sautée.
- */
-internal fun achievableFrameRate(targetFps: Int): Int = targetFps.coerceAtMost(CAMERA_FRAME_RATE)
 
 /**
  * Plage de cadence à demander à la caméra parmi [supported] (minimum, maximum) : celle qui atteint

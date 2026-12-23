@@ -105,9 +105,6 @@
     <string name="diagnostics_ear_debug_hint">Nécessite l\'overlay du mesh de tracking activé (Affichage &amp; confort) pour des valeurs non nulles.</string>
     <string name="diagnostics_calibrated">Pose neutre : calibrée</string>
     <string name="diagnostics_not_calibrated">Pose neutre : non calibrée</string>
-    <string name="diagnostics_camera_source">Source caméra : %1$s</string>
-    <string name="diagnostics_camera_source_arcore">ARCore</string>
-    <string name="diagnostics_camera_source_camerax">CameraX</string>
     <string name="diagnostics_thermal_throttling_active">Régulation thermique : débit réduit</string>
     <string name="diagnostics_thermal_throttling_inactive">Régulation thermique : aucune</string>
     <string name="diagnostics_thermal_downgrade_suggestion">Chauffe persistante détectée pendant cette session -- envisage de forcer un palier inférieur ci-dessus</string>
@@ -115,7 +112,6 @@
     <string name="diagnostics_debug_taps_remaining">%1$d appuis pour déverrouiller les mocks de debug</string>
     <string name="diagnostics_debug_section_title">Mocks de debug (développeur uniquement)</string>
     <string name="diagnostics_debug_section_hint">Pour exercer des chemins de code que cet appareil ne peut pas déclencher naturellement. Ne pas laisser actif.</string>
-    <string name="diagnostics_debug_arcore_unavailable_label">Forcer ARCore indisponible</string>
     <string name="diagnostics_debug_gpu_unavailable_label">Forcer le délégué GPU indisponible</string>
     <string name="diagnostics_debug_override_off">Normal</string>
     <string name="diagnostics_debug_override_on">Forcé indisponible</string>

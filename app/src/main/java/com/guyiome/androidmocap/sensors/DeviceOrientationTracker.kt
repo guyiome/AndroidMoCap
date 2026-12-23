@@ -21,7 +21,7 @@ import com.guyiome.androidmocap.tracking.RotationMath
  */
 class DeviceOrientationTracker(
     context: Context,
-    /** Rotation que la source caméra a déjà donnée à l'image, voir [RotationMath.uprightQuarterTurns]. */
+    /** Rotation que CameraX a déjà donnée à l'image, voir [RotationMath.uprightQuarterTurns]. */
     private val imageRotation: () -> Int,
 ) : SensorEventListener {
 

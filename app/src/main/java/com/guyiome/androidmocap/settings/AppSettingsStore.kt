@@ -14,6 +14,7 @@ import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
 import com.guyiome.androidmocap.tracking.TrackingTier
+import com.guyiome.androidmocap.tracking.TrackingTierSelector
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -42,7 +43,6 @@ class AppSettingsStore(private val context: Context) {
         val PERSIST_BLENDSHAPE_SELECTION = booleanPreferencesKey("persist_blendshape_selection_enabled")
         val PERSISTED_BLENDSHAPE_SELECTION = stringSetPreferencesKey("persisted_blendshape_selection")
         val TIER_OVERRIDE = stringPreferencesKey("tier_override")
-        val DEBUG_FORCE_ARCORE_UNAVAILABLE = booleanPreferencesKey("debug_force_arcore_unavailable")
         val DEBUG_FORCE_GPU_UNAVAILABLE = booleanPreferencesKey("debug_force_gpu_unavailable")
         val LOG_LEVEL = stringPreferencesKey("log_level")
         val MIRROR_MODE = booleanPreferencesKey("mirror_mode_enabled")
@@ -164,7 +164,7 @@ class AppSettingsStore(private val context: Context) {
      * n'étant pas reconstruit à chaud.
      */
     val tierOverride: Flow<TrackingTier?> = context.appSettingsDataStore.data.map { prefs ->
-        prefs[Keys.TIER_OVERRIDE]?.let { name -> runCatching { TrackingTier.valueOf(name) }.getOrNull() }
+        prefs[Keys.TIER_OVERRIDE]?.let(TrackingTierSelector::fromSavedName)
     }
 
     suspend fun setTierOverride(tier: TrackingTier?) {
@@ -174,25 +174,11 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /**
-     * Mock de debug (panneau caché de `AdvancedSettingsScreen`) : force
-     * le repli CameraX au palier `OPTIMAL` même sur un appareil qui supporte réellement ARCore --
-     * permet de vérifier `ArCoreHeadPoseTracker.onUnavailable` sans dépendre d'un appareil
-     * incompatible. Désactivé par défaut. Persisté mais lu une seule fois au lancement
-     * (`initializeTracking`, comme [tierOverride]) : pas de reconstruction à chaud du pipeline
-     * caméra/MediaPipe, un changement ne s'applique qu'au prochain redémarrage complet de l'app.
-     */
-    val debugForceArCoreUnavailable: Flow<Boolean> = context.appSettingsDataStore.data.map { prefs ->
-        prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] ?: false
-    }
-
-    suspend fun setDebugForceArCoreUnavailable(enabled: Boolean) {
-        context.appSettingsDataStore.edit { prefs -> prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] = enabled }
-    }
-
-    /**
-     * Mock de debug : force le repli CPU au lieu du délégué GPU dans `FaceLandmarkerHelper`, même
-     * sur un appareil qui le supporte -- même principe et mêmes contraintes que
-     * [debugForceArCoreUnavailable] ci-dessus.
+     * Mock de debug (panneau caché de `AdvancedSettingsScreen`) : force le repli CPU au lieu du
+     * délégué GPU dans `FaceLandmarkerHelper`, même sur un appareil qui le supporte. Désactivé par
+     * défaut. Persisté mais lu une seule fois au lancement (`initializeTracking`, comme
+     * [tierOverride]) : pas de reconstruction à chaud du pipeline caméra/MediaPipe, un changement ne
+     * s'applique qu'au prochain redémarrage complet de l'app.
      */
     val debugForceGpuUnavailable: Flow<Boolean> = context.appSettingsDataStore.data.map { prefs ->
         prefs[Keys.DEBUG_FORCE_GPU_UNAVAILABLE] ?: false
@@ -203,7 +189,7 @@ class AppSettingsStore(private val context: Context) {
     }
 
     /**
-     * Réinitialise en un seul appel les mocks de debug persistés ci-dessus -- accessible depuis
+     * Réinitialise le mock de debug persisté ci-dessus -- accessible depuis
      * l'indicateur toujours visible de `AdvancedSettingsScreen` sans avoir à refaire le geste de
      * déverrouillage juste pour corriger un mock resté actif par erreur. Ne touche pas à
      * [tierOverride] (réglage diagnostic préexistant et distinct) ni au mock thermique
@@ -211,7 +197,6 @@ class AppSettingsStore(private val context: Context) {
      */
     suspend fun resetDebugOverrides() {
         context.appSettingsDataStore.edit { prefs ->
-            prefs[Keys.DEBUG_FORCE_ARCORE_UNAVAILABLE] = false
             prefs[Keys.DEBUG_FORCE_GPU_UNAVAILABLE] = false
         }
     }

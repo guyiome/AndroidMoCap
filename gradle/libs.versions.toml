@@ -7,7 +7,6 @@ lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.13.0"
 composeBom = "2026.09.00"
 camerax = "1.5.1"
-arcore = "1.56.0"
 mediapipeTasksVision = "1.0.0"
 javaosc = "0.9"
 datastorePreferences = "1.1.7"
@@ -38,8 +37,7 @@ androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", 
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 
-# Tracking : ARCore Augmented Faces + MediaPipe Face Landmarker
-google-ar-core = { group = "com.google.ar", name = "core", version.ref = "arcore" }
+# Tracking : MediaPipe Face Landmarker
 mediapipe-tasks-vision = { group = "com.google.mediapipe", name = "tasks-vision", version.ref = "mediapipeTasksVision" }
 
 # Diffusion réseau : encodage/envoi OSC pour le protocole VMC

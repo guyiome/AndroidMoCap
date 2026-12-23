@@ -10,8 +10,7 @@ internal const val MOUTH_BITMAP_SIZE_PX = 224
 
 /**
  * Découpe [crop] dans [source] et le redresse : nez en haut, menton en bas, quelle que soit la tenue
- * du téléphone. Lissé (`isFilterBitmap`), contrairement aux rotations par quarts de tour de
- * `CameraController`/`ArCoreHeadPoseTracker` : l'angle est ici quelconque et l'image agrandie. Ce qui
+ * du téléphone. Lissé (`isFilterBitmap`) : l'angle est quelconque et l'image agrandie. Ce qui
  * dépasse du cadre reste noir ([mouthCrop] garantit que ce n'est jamais la bouche ni la langue).
  *
  * Glue Android non testée en JVM (accès direct à un `Bitmap`) -- toute la géométrie est dans

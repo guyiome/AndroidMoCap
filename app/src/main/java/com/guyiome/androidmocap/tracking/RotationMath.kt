@@ -80,20 +80,6 @@ object RotationMath {
         floatArrayOf(pitchYawRoll[0], -pitchYawRoll[1], -pitchYawRoll[2])
 
     /**
-     * Convertit un quaternion (x, y, z, w) en matrice de rotation 3x3 row-major -- même format que
-     * [rotation3x3FromColumnMajor4x4], pour rejoindre le pipeline de calibration existant
-     * ([composeCalibratedEuler]) sans le dupliquer. Préparé pour la fusion ARCore (phase 2) :
-     * `com.google.ar.core.Pose#getRotationQuaternion()`
-     * expose la pose de tête sous cette forme, contrairement à MediaPipe qui fournit directement une
-     * matrice 4x4. Suppose un quaternion déjà normalisé (c'est le cas de celui renvoyé par ARCore).
-     */
-    fun rotation3x3FromQuaternion(x: Float, y: Float, z: Float, w: Float): FloatArray = floatArrayOf(
-        1f - 2f * (y * y + z * z), 2f * (x * y - w * z), 2f * (x * z + w * y),
-        2f * (x * y + w * z), 1f - 2f * (x * x + z * z), 2f * (y * z - w * x),
-        2f * (x * z - w * y), 2f * (y * z + w * x), 1f - 2f * (x * x + y * y),
-    )
-
-    /**
      * De combien le téléphone a tourné dans le plan de son écran, comme un volant, entre [reference] et
      * [current] (orientations téléphone -> monde, voir `DeviceOrientationTracker`). En degrés, positif
      * dans le sens inverse des aiguilles d'une montre vu par la personne.

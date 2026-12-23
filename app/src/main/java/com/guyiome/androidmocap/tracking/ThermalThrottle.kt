@@ -21,10 +21,10 @@ internal const val SUSTAINED_THROTTLE_TICKS = 12
  * État de la réponse au throttling thermique (voir
  * [com.guyiome.androidmocap.capabilities.DeviceCapabilityDetector.isThermalThrottling]), piloté par
  * [MainViewModel][com.guyiome.androidmocap.ui.MainViewModel] via un sondage périodique pendant la
- * capture. Ne touche ni au délégué GPU/CPU ni à la source caméra (ARCore/CameraX) -- décision
+ * capture. Ne touche pas au délégué GPU/CPU -- décision
  * explicite de ne pas reconstruire le pipeline caméra/MediaPipe à chaud (même principe que le
  * sélecteur de palier manuel, voir [TrackingTierSelector]) : seul le débit cible est réduit, débit
- * déjà ajustable à chaud via `CameraController`/`ArCoreHeadPoseTracker.setTargetFps`.
+ * déjà ajustable à chaud via `CameraController.setTargetFps`.
  *
  * Remonte automatiquement au débit nominal dès que la chauffe retombe (voir [next]) -- pas
  * d'hystérésis : un sondage toutes les quelques secondes est déjà assez espacé pour ne pas osciller
@@ -50,7 +50,7 @@ data class ThermalThrottleState(
 /**
  * Un sondage : [isThermalThrottling] est le résultat du dernier appel à
  * [com.guyiome.androidmocap.capabilities.DeviceCapabilityDetector.isThermalThrottling]. [nominalFps]
- * est le débit du palier choisi, borné à ce que livre la caméra ([achievableFrameRate]), constant
+ * est le débit du palier choisi, constant
  * pour toute la session -- passé à chaque appel plutôt que mémorisé dans l'état pour garder celui-ci
  * simple et sans hypothèse sur la durée de vie de l'appelant.
  */

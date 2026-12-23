@@ -3,7 +3,6 @@ package com.guyiome.androidmocap.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.opengl.GLSurfaceView
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -95,14 +94,6 @@ fun MainScreen(
             viewModel.onLocalNetworkPermissionRequested()
         }
     }
-    // Hébergement de la texture caméra ARCore (palier OPTIMAL, voir ArCoreHeadPoseTracker) --
-    // le fond caméra live y est dessiné en interne (drawCameraBackground), ce Compose AndroidView
-    // n'est qu'un hôte. Toujours créé (même coût que previewView ci-dessus, symétrique) mais
-    // seulement attaché à ArCoreHeadPoseTracker quand uiState.usingArCoreCameraSource est actif,
-    // voir plus bas -- attachArCoreSurface() doit rester appelé depuis le factory de l'AndroidView
-    // (avant l'attachement à la fenêtre, contrainte GLSurfaceView.setRenderer()), jamais depuis un
-    // LaunchedEffect asynchrone, voir le kdoc de MainViewModel.attachArCoreSurface.
-    val glSurfaceView = remember { GLSurfaceView(context) }
     // Menu des réglages + ses six catégories (refonte des menus, regroupement par intention
     // utilisateur) -- un booléen par écran conditionnel, chacun ouvert directement depuis
     // SettingsScreen.
@@ -213,40 +204,22 @@ fun MainScreen(
             // kdoc de LoadingScreen et de MainUiState.isInitializing.
             LoadingScreen()
         } else if (hasCameraPermission) {
-            // Aperçu caméra : PreviewView (CameraX) normalement, ou GLSurfaceView (ARCore) au
-            // palier OPTIMAL avec ARCore actif -- les deux ne coexistent jamais. Le fond caméra
-            // live du GLSurfaceView est dessiné en interne par
-            // ArCoreHeadPoseTracker.onDrawFrame (drawCameraBackground) -- le GLSurfaceView n'est
-            // qu'un hôte AndroidView ici, comme previewView pour CameraX.
-            if (uiState.usingArCoreCameraSource) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = {
-                        viewModel.attachArCoreSurface(glSurfaceView)
-                        glSurfaceView
-                    },
-                )
-            } else {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { previewView },
-                )
-            }
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { previewView },
+            )
 
             // Overlay du mesh de tracking -- affiché sur choix explicite de l'utilisateur (réglage
-            // Affichage & confort), même règle sur les deux paliers depuis l'ajout du fond caméra
-            // live ARCore (avant : forcé sur ARCore, faute d'aperçu live sur ce palier). Masqué par
-            // défaut en mode éco comme le reste de l'aperçu, sauf si l'utilisateur a choisi de le
-            // garder visible même en éco -- voir computeMeshOverlayVisible.
+            // Affichage & confort). Masqué par défaut en mode éco comme le reste de l'aperçu, sauf si
+            // l'utilisateur a choisi de le garder visible même en éco -- voir computeMeshOverlayVisible.
             val meshOverlayVisible = computeMeshOverlayVisible(
                 faceMeshOverlayEnabled = uiState.faceMeshOverlayEnabled,
                 isPowerSaveActive = uiState.isPowerSaveActive,
                 keepMeshOverlayInPowerSave = uiState.keepMeshOverlayInPowerSave,
             )
 
-            // Mode économie d'énergie : masque l'aperçu (CameraX : setPreviewEnabled ; ARCore :
-            // ArCoreHeadPoseTracker.setBackgroundRenderingEnabled) et le panneau blendshapes
-            // derrière un fond noir -- les 4 contrôles du HUD restent accessibles
+            // Mode économie d'énergie : masque l'aperçu (setPreviewEnabled) et le panneau
+            // blendshapes derrière un fond noir -- les 4 contrôles du HUD restent accessibles
             // (dont l'icône "Visage détecté"). Le mesh overlay, lui, se dessine PAR-DESSUS ce fond
             // noir plutôt que d'être simplement masqué comme avant, pour permettre
             // keepMeshOverlayInPowerSave -- FaceMeshOverlay a un fond transparent (seuls les
@@ -357,14 +330,13 @@ fun MainScreen(
                     // Diagnostic EAR -- voir kdoc dans
                     // AdvancedSettingsScreen. Recalculé seulement quand la liste de landmarks change
                     // réellement (elle est déjà stable/vide hors overlay du mesh activé), pas de
-                    // remember nécessaire ici : trackingFrame change de toute façon à 20-60 Hz.
+                    // remember nécessaire ici : trackingFrame change de toute façon à 20-30 Hz.
                     eyeAspectRatioGroupA = eyeAspectRatioFromLandmarks(trackingFrame.faceLandmarks, EyeLandmarkIndices.RIGHT_EYE),
                     eyeAspectRatioGroupB = eyeAspectRatioFromLandmarks(trackingFrame.faceLandmarks, EyeLandmarkIndices.LEFT_EYE),
                     logLevel = uiState.logLevel,
                     hasLogsToShare = hasLogsToShare,
                     onClose = { showAdvancedSettings = false },
                     onSetTierOverride = { tier -> viewModel.setTierOverride(tier) },
-                    onSetDebugForceArCoreUnavailable = { enabled -> viewModel.setDebugForceArCoreUnavailable(enabled) },
                     onSetDebugForceGpuUnavailable = { enabled -> viewModel.setDebugForceGpuUnavailable(enabled) },
                     onSetDebugThermalOverride = { override -> viewModel.setDebugThermalOverride(override) },
                     onResetDebugOverrides = { viewModel.resetDebugOverrides() },

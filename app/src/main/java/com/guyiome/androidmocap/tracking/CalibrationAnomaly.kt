@@ -19,9 +19,9 @@ internal const val DRIFT_POSE_THRESHOLD_DEGREES = 8f
 
 /**
  * Nombre de frames consécutives "au repos + pose décalée" avant de considérer la dérive comme
- * confirmée plutôt qu'un pic isolé -- estimation calée sur ~30 fps (palier STANDARD, le "moyen"
- * des trois paliers), soit ~3 secondes d'immobilité persistante avec une pose hors zéro. Se traduit
- * en ~1.5s sur OPTIMAL (60 fps) et ~4.5s sur COMPATIBLE (20 fps) -- écart assumé, jamais mesuré sur
+ * confirmée plutôt qu'un pic isolé -- estimation calée sur ~30 fps (palier STANDARD),
+ * soit ~3 secondes d'immobilité persistante avec une pose hors zéro. Se traduit
+ * en ~4.5s sur COMPATIBLE (20 fps) -- écart assumé, jamais mesuré sur
  * device réel, à revisiter si le signal se révèle trop lent/rapide sur un palier donné.
  */
 internal const val SUSTAINED_DRIFT_FRAMES = 90
