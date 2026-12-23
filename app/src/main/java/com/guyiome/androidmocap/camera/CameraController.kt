@@ -3,9 +3,7 @@ package com.guyiome.androidmocap.camera
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Matrix
-import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.ImageFormat
 import android.hardware.camera2.CaptureRequest
 import android.os.SystemClock
 import android.util.Range
@@ -33,8 +31,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Pilote la caméra frontale via CameraX et transmet chaque frame (déjà tournée pour être
- * "à l'endroit") au callback [onFrame] pour inférence MediaPipe.
+ * Pilote la caméra frontale via CameraX et transmet chaque frame (tournée "à l'endroit" par CameraX) au
+ * callback [onFrame] pour inférence MediaPipe.
  *
  * Important : on ne mirroir PAS l'image envoyée au modèle (seul le PreviewView affiché à l'écran
  * est mirroré automatiquement par CameraX) -- sinon les blendshapes "Left"/"Right" seraient inversés
@@ -76,8 +74,8 @@ class CameraController(
 
         /**
          * Dimensions (largeur, hauteur) du bitmap final une fois la rotation caméra appliquée --
-         * extrait en fonction pure (aucune dépendance Android) pour être testable en JVM, voir
-         * [processFrame] qui en dépend pour dimensionner le bitmap cible.
+         * extrait en fonction pure (aucune dépendance Android) pour être testable en JVM. Ne sert plus
+         * qu'à `ArCoreHeadPoseTracker` : ici, CameraX tourne l'image lui-même.
          */
         internal fun rotatedDimensions(width: Int, height: Int, rotationDegrees: Int): Pair<Int, Int> {
             val swapDimensions = rotationDegrees == 90 || rotationDegrees == 270
@@ -171,14 +169,11 @@ class CameraController(
     private var reclaimedFrameCount: Int = 0
     private var reclaimWarned: Boolean = false
 
-    // Bitmap tampon pour la copie brute (avant rotation) -- purement transitoire, entièrement
-    // écrit puis lu de façon synchrone dans processFrame() sur l'unique thread caméra : aucun
-    // risque à le réutiliser directement, contrairement aux bitmaps du pool ci-dessus qui partent
-    // vers MediaPipe.
-    private var rawScratchBitmap: Bitmap? = null
-    private var cachedRotationDegrees: Int = Int.MIN_VALUE
-    private var cachedRotationMatrix: Matrix? = null
-    private val rotationPaint = Paint().apply { isFilterBitmap = false }
+    // Bitmap tampon de copyImage() -- écrit puis lu de façon synchrone sur l'unique thread caméra :
+    // aucun risque à le réutiliser directement, contrairement aux bitmaps du pool ci-dessus qui
+    // partent vers MediaPipe.
+    private var paddedScratchBitmap: Bitmap? = null
+    private var conversionFailureLogged: Boolean = false
 
     fun start(previewView: PreviewView) {
         this.previewView = previewView
@@ -221,6 +216,9 @@ class CameraController(
         val analysis = ImageAnalysis.Builder()
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            // CameraX tourne l'image pendant sa conversion en RGBA, bien plus vite qu'un Canvas ensuite :
+            // 1 ms au lieu de 6 sur un ROG Phone II (23 décembre 2026).
+            .setOutputImageRotationEnabled(true)
             .setResolutionSelector(resolutionSelector)
             .also { requestSteadyFrameRate(provider, it) }
             .build()
@@ -288,43 +286,45 @@ class CameraController(
                 // gamme (voir TrackingTier).
                 return
             }
+            // Quand sa conversion en RGBA échoue, CameraX livre l'image de la caméra telle quelle.
+            if (proxy.format == ImageFormat.YUV_420_888) {
+                if (!conversionFailureLogged) AppLog.w(TAG, "Image non convertie par CameraX, ignorée (signalé une fois)")
+                conversionFailureLogged = true
+                return
+            }
             lastAcceptedFrameElapsedMs = nowElapsed
 
-            val rotationDegrees = proxy.imageInfo.rotationDegrees
-            val (outWidth, outHeight) = rotatedDimensions(proxy.width, proxy.height, rotationDegrees)
-
-            val target = acquirePooledBitmap(outWidth, outHeight)
+            val target = acquirePooledBitmap(proxy.width, proxy.height)
                 // Pool épuisé : MediaPipe a plusieurs frames de retard -- on laisse tomber celle-ci
                 // plutôt que d'attendre ou d'allouer indéfiniment.
                 ?: return
-
-            if (rotationDegrees == 0) {
-                target.copyPixelsFromBuffer(proxy.planes[0].buffer)
-            } else {
-                val raw = rawScratchBitmap?.takeIf { it.width == proxy.width && it.height == proxy.height }
-                    ?: Bitmap.createBitmap(proxy.width, proxy.height, Bitmap.Config.ARGB_8888)
-                        .also { rawScratchBitmap = it }
-                raw.copyPixelsFromBuffer(proxy.planes[0].buffer)
-
-                // L'angle de rotation caméra est constant pour toute la session (app verrouillée
-                // portrait) -- la matrice n'est donc recalculée que si jamais il change.
-                if (cachedRotationDegrees != rotationDegrees) {
-                    cachedRotationDegrees = rotationDegrees
-                    cachedRotationMatrix = Matrix().apply {
-                        postRotate(rotationDegrees.toFloat())
-                        val bounds = RectF(0f, 0f, proxy.width.toFloat(), proxy.height.toFloat())
-                        mapRect(bounds)
-                        postTranslate(-bounds.left, -bounds.top)
-                    }
-                }
-                Canvas(target).drawBitmap(raw, cachedRotationMatrix!!, rotationPaint)
-            }
+            copyImage(proxy.planes[0], target)
 
             val mpImage = BitmapImageBuilder(target).build()
             val frameTimeMs = SystemClock.uptimeMillis()
             synchronized(poolLock) { inFlightBitmaps[frameTimeMs] = target }
             onFrame(mpImage, frameTimeMs)
         }
+    }
+
+    /**
+     * Copie l'image livrée par CameraX dans [target]. ⚠️ Ses lignes peuvent être plus longues que l'image : 512
+     * pixels pour 480 utiles sur un RedMagic 11 Pro, et une copie directe donnerait une image cisaillée.
+     */
+    private fun copyImage(plane: ImageProxy.PlaneProxy, target: Bitmap) {
+        val rowWidth = plane.rowStride / plane.pixelStride
+        if (rowWidth == target.width) {
+            target.copyPixelsFromBuffer(plane.buffer)
+            return
+        }
+        val padded = paddedScratchBitmap?.takeIf { it.width == rowWidth && it.height == target.height }
+            ?: Bitmap.createBitmap(rowWidth, target.height, Bitmap.Config.ARGB_8888)
+                .also {
+                    it.setHasAlpha(false) // simple copie au dessin, pas de mélange avec l'image d'avant
+                    paddedScratchBitmap = it
+                }
+        padded.copyPixelsFromBuffer(plane.buffer)
+        Canvas(target).drawBitmap(padded, 0f, 0f, null)
     }
 
     /**
