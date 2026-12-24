@@ -47,9 +47,6 @@ internal class LearnedExpressions {
     private var previous = FloatArray(LearnedGesture.entries.size)
     private var beforePrevious = FloatArray(LearnedGesture.entries.size)
 
-    /** Langue tirée, de 0 à 1. À part : MediaPipe n'a pas ce blendshape. */
-    val tongueOut: Float get() = mouth[LearnedGesture.TONGUE_OUT.ordinal]
-
     /** Visage perdu : rien ne doit rester figé, ni ressurgir à son retour. */
     fun reset() {
         eyes.reset()
@@ -58,6 +55,7 @@ internal class LearnedExpressions {
         listOf(mouth, target, previous, beforePrevious).forEach { it.fill(0f) }
     }
 
+    /** Rend les mêmes blendshapes dans le même ordre, puis `tongueOut`, que MediaPipe n'a pas. */
     fun apply(
         scores: LearnedFaceScores,
         blendshapes: List<BlendshapeScore>,
@@ -74,6 +72,8 @@ internal class LearnedExpressions {
         leftEye = smoothEye(leftEye, left, elapsed, eyeMs)
         rightEye = smoothEye(rightEye, right, elapsed, eyeMs)
 
+        // Sans réponse neuve, le geste en cours tient. Se fier à la dernière reçue, même isolée, faisait lâcher la langue 14 fois au
+        // lieu de 8 sur une séance rejouée à une réponse toutes les deux images (ROG Phone II, 24 décembre 2026).
         scores.mouth?.let { updateMouthTargets(it, score("jawOpen"), seen.pitch) }
         for (i in mouth.indices) mouth[i] = smooth(mouth[i], target[i], elapsed, MOUTH_SMOOTHING_MS)
 
@@ -95,7 +95,8 @@ internal class LearnedExpressions {
             "mouthRight" to shared(score("mouthRight"), LearnedGesture.MOUTH_RIGHT),
             "mouthRollLower" to shared(score("mouthRollLower"), LearnedGesture.LIP_ROLL),
         )
-        return blendshapes.map { shape -> replaced[shape.name]?.let { shape.copy(score = it) } ?: shape }
+        return blendshapes.map { shape -> replaced[shape.name]?.let { shape.copy(score = it) } ?: shape } +
+            BlendshapeScore("tongueOut", gesture(LearnedGesture.TONGUE_OUT))
     }
 
     /** Valeur du milieu sur les trois dernières réponses : une image isolée ne déclenche rien. */

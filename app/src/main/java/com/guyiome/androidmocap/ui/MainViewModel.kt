@@ -1226,9 +1226,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // (TongueOutInjectionGate.kt) pour filtrer le résidu d'erreurs isolées encore observé.
         // null tant que le toggle est désactivé -- "final" part alors inchangé, comme avant.
         var tongueOutValueForInjection: Float? = null
-        if (learned != null) {
-            tongueOutValueForInjection = showTongueOut(learned.tongueOut)
-        } else if (_uiState.value.tongueOutDetectionEnabled) {
+        // Les expressions apprises donnent déjà tongueOut, avec les autres blendshapes.
+        if (learned == null && _uiState.value.tongueOutDetectionEnabled) {
             val jawOpen = corrected.blendshapes.firstOrNull { it.name == "jawOpen" }?.score ?: 0f
             // Diagnostic croisé (voir kdoc de mouthOpennessRatio, LipLandmarks.kt) : mesure
             // géométrique indépendante du classifieur ML de jawOpen -- ajouté le 11 août 2026 après
@@ -1391,7 +1390,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // lissage ne change aucune décision de la cascade elle-même (etage3/score dans
             // les logs restent bruts, non lissés/non debouncés).
             tongueOutDisplayState = tongueOutDisplayState.next(debouncedClassification, tongueOutElapsedMs)
-            tongueOutValueForInjection = showTongueOut(if (tongueOutDisplayState.displayedAsOut) 1f else 0f)
+            val rawTongueOut = BlendshapeScore("tongueOut", if (tongueOutDisplayState.displayedAsOut) 1f else 0f)
+            // Calculée après le passage d'applyBlendshapeWeights() plus haut : son poids s'applique ici.
+            val tongueOut = applyBlendshapeWeight(rawTongueOut, _uiState.value.blendshapeWeights)
+            _trackingFrame.update {
+                it.copy(allBlendshapes = it.allBlendshapes + tongueOut, rawBlendshapes = it.rawBlendshapes + rawTongueOut)
+            }
+            tongueOutValueForInjection = tongueOut.score
         }
 
         // Envoi réseau : injecte tongueOut si le toggle expérimental est
@@ -1412,19 +1417,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // héritait d'un croisement propre à VBridger tandis que le reste (ouverture d'œil, sourcils...)
         // restait anatomique, retour utilisateur explicite -- corrigée le même jour).
         vtubeStudioSender?.send(finalToSend, _uiState.value.vtsUseVBridgerTranslation)
-    }
-
-    /**
-     * Ajoute tongueOut, absent des blendshapes de MediaPipe, aux valeurs affichées, et rend celle à envoyer. Calculé après
-     * applyBlendshapeWeights() : son poids s'applique ici.
-     */
-    private fun showTongueOut(score: Float): Float {
-        val raw = BlendshapeScore("tongueOut", score)
-        val weighted = applyBlendshapeWeight(raw, _uiState.value.blendshapeWeights)
-        _trackingFrame.update {
-            it.copy(allBlendshapes = it.allBlendshapes + weighted, rawBlendshapes = it.rawBlendshapes + raw)
-        }
-        return weighted.score
     }
 
     /**

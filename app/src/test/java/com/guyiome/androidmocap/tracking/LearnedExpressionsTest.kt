@@ -51,18 +51,16 @@ class LearnedExpressionsTest {
     fun `une reponse isolee ne declenche rien, deux de suite si`() {
         hold(5)
         val out = gestures(LearnedGesture.TONGUE_OUT to 1f)
-        hold(1, out)
-        hold(5)
-        assertEquals(0f, expressions.tongueOut, delta)
-        hold(2, out)
-        assertTrue("langue a ${expressions.tongueOut}", expressions.tongueOut > 0.3f)
+        assertEquals(0f, hold(1, out).getValue("tongueOut"), 0f)
+        assertEquals(0f, hold(5).getValue("tongueOut"), 0f)
+        val tongue = hold(2, out).getValue("tongueOut")
+        assertTrue("langue a $tongue", tongue > 0.3f)
     }
 
     @Test
     fun `sans nouvelle reponse pour la bouche, le geste en cours continue`() {
         hold(4, gestures(LearnedGesture.TONGUE_OUT to 1f))
-        hold(30, mouth = null)
-        assertEquals(1f, expressions.tongueOut, delta)
+        assertEquals(1f, hold(30, mouth = null).getValue("tongueOut"), delta)
     }
 
     @Test
@@ -118,10 +116,10 @@ class LearnedExpressionsTest {
     }
 
     @Test
-    fun `seuls les blendshapes prevus changent, dans le meme ordre`() {
+    fun `seuls les blendshapes prevus changent, dans le meme ordre, et la langue s'ajoute a la fin`() {
         val before = shapes(*BlendshapeCatalog.all.map { it.second to 0.4f }.toTypedArray())
         val after = hold(30, FloatArray(LearnedGesture.entries.size) { 1f }, leftEye = 1f, rightEye = 1f, blendshapes = before)
-        assertEquals(before.map { it.name }, after.keys.toList())
+        assertEquals(before.map { it.name } + "tongueOut", after.keys.toList())
         assertEquals(
             setOf(
                 "eyeBlinkLeft", "eyeBlinkRight", "cheekPuff", "mouthPucker", "mouthSmileLeft", "mouthSmileRight", "mouthLeft",
@@ -140,9 +138,8 @@ class LearnedExpressionsTest {
     fun `visage perdu -- rien ne ressurgit a son retour`() {
         hold(30, FloatArray(LearnedGesture.entries.size) { 1f }, leftEye = 1f, rightEye = 1f)
         expressions.reset()
-        assertEquals(0f, expressions.tongueOut, 0f)
         val back = hold(1, mouth = null)
-        listOf("eyeBlinkLeft", "eyeBlinkRight", "cheekPuff", "mouthPucker").forEach { assertEquals(it, 0f, back.getValue(it), 0f) }
+        listOf("eyeBlinkLeft", "eyeBlinkRight", "cheekPuff", "mouthPucker", "tongueOut").forEach { assertEquals(it, 0f, back.getValue(it), 0f) }
     }
 
     @Test

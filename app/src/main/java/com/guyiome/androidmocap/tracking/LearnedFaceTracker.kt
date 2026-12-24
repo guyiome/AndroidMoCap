@@ -48,9 +48,6 @@ internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArr
     private var skipMouth = false
     private val expressions = LearnedExpressions()
 
-    /** Langue tirée, de 0 à 1 : MediaPipe n'a pas ce blendshape, il est donc envoyé à part. */
-    val tongueOut: Float get() = expressions.tongueOut
-
     /**
      * Sur le fil d'analyse. [face] : blendshapes déjà corrigés ([correctEyeBlinkScores]), avant le mode miroir. Rendu tel quel
      * sans visage, ou sans [image] (déjà recyclée).
