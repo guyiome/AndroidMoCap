@@ -4,10 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
@@ -83,7 +87,8 @@ fun MainHud(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(24.dp)
+                // À 24 dp du bord, ou au-dessus des trois boutons d'Android : depuis Android 15, ils recouvraient la moitié des icônes.
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets(24.dp, 24.dp, 24.dp, 24.dp)))
                 .background(Color.Black.copy(alpha = 0.55f), CircleShape)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
