@@ -151,6 +151,15 @@ class VTubeStudioSender(
         }
     }
 
+    /** Un nouvel essai raté toutes les 3 s remplirait le journal pour rien : la perte, elle, y est déjà. */
+    private fun logFailure(message: String, cause: Exception) {
+        if (hasBeenReady && connectionState != VTubeStudioConnectionState.ParametersRegistered) {
+            AppLog.d(TAG, "$message : ${cause.message}")
+        } else {
+            AppLog.w(TAG, message, cause)
+        }
+    }
+
     /** Faux pour les rappels d'une connexion fermée ou déjà remplacée. */
     private fun isCurrent(socket: WebSocket?): Boolean = !closed && socket === webSocket
 
@@ -166,9 +175,11 @@ class VTubeStudioSender(
             applyEvent(ifNeverReady)
             return@synchronized
         }
+        if (connectionState == VTubeStudioConnectionState.ParametersRegistered) {
+            AppLog.i(TAG, "Connexion VTube Studio perdue ($ifNeverReady), nouvel essai toutes les 3 s")
+        }
         lostAtMs = nowMs()
         applyEvent(VTubeStudioConnectionEvent.ConnectionLost)
-        AppLog.i(TAG, "Connexion VTube Studio perdue ($ifNeverReady), état : $connectionState")
     }
 
     /**
@@ -353,13 +364,13 @@ class VTubeStudioSender(
 
         override fun onError(webSocket: WebSocket, cause: WebSocketException) {
             if (!isCurrent(webSocket)) return
-            AppLog.w(TAG, "Erreur WebSocket VTube Studio ($host:$port)", cause)
+            logFailure("Erreur WebSocket VTube Studio ($host:$port)", cause)
             onSocketLost(webSocket, VTubeStudioConnectionEvent.SocketFailed(cause.message ?: "Erreur de connexion"))
         }
 
         override fun onConnectError(webSocket: WebSocket, exception: WebSocketException) {
             if (!isCurrent(webSocket)) return
-            AppLog.w(TAG, "Échec de connexion WebSocket VTube Studio ($host:$port)", exception)
+            logFailure("Échec de connexion WebSocket VTube Studio ($host:$port)", exception)
             onSocketLost(webSocket, VTubeStudioConnectionEvent.SocketFailed(exception.message ?: "Connexion échouée"))
         }
     }

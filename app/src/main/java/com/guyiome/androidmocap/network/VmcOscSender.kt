@@ -135,6 +135,7 @@ class VmcOscSender(
 
     // Accès toujours depuis sendExecutor, comme le reste de l'envoi.
     private val watch = UdpTargetWatch(onListeningChanged)
+    private val failures = UdpSendFailures()
 
     /**
      * Reflète si le socket UDP local a bien pu être ouvert (voir [openSocket]) -- à vérifier par
@@ -150,7 +151,7 @@ class VmcOscSender(
         get() = socket != null
 
     init {
-        socket = openSocket()
+        socket = openSocket(retry = false)
     }
 
     /**
@@ -182,8 +183,10 @@ class VmcOscSender(
      * de [startUdpLivenessProbe] pour l'histoire complète -- `connect()` réussi et données bien
      * reçues côté PC n'empêchaient pas [PortUnreachableException] de ne **jamais** remonter dans
      * `send()` une fois le récepteur fermé, sur ce device. Sonde dédiée démarrée ici en complément.
+     *
+     * [retry] : nouvel essai, toutes les 3 s tant que ça ne marche pas -- pas la peine d'en remplir le journal.
      */
-    private fun openSocket(): DatagramSocket? {
+    private fun openSocket(retry: Boolean): DatagramSocket? {
         val newSocket = try {
             DatagramSocket()
         } catch (e: Exception) {
@@ -196,12 +199,9 @@ class VmcOscSender(
                 sendExecutor.execute { onSocketUnreachable(newSocket) }
             }
         } catch (e: Exception) {
-            AppLog.w(
-                TAG,
-                "Connexion socket UDP échouée pour la cible VMC $host:$port, poursuite en mode non " +
-                    "connecté (pas de détection de déconnexion pour cette session)",
-                e,
-            )
+            val message = "Connexion socket UDP échouée pour la cible VMC $host:$port, poursuite en mode non " +
+                "connecté (pas de détection de déconnexion pour cette session)"
+            if (retry) AppLog.d(TAG, message) else AppLog.w(TAG, message, e)
         }
         return newSocket
     }
@@ -228,7 +228,7 @@ class VmcOscSender(
     fun send(result: FaceTrackingResult) {
         if (!result.faceDetected || result.blendshapes.isEmpty()) return
         sendExecutor.execute {
-            if (socket == null && watch.shouldRetry(nowMs())) socket = openSocket()
+            if (socket == null && watch.shouldRetry(nowMs())) socket = openSocket(retry = true)
             val out = socket ?: return@execute
             try {
                 val bytes = serializeToBytes(buildBundle(result), serializerBuilder, sendBuffer)
@@ -236,12 +236,13 @@ class VmcOscSender(
                 // sinon repli sur l'adresse explicite par paquet, comme avant ce correctif.
                 val packet = if (out.isConnected) DatagramPacket(bytes, bytes.size) else DatagramPacket(bytes, bytes.size, host, port)
                 out.send(packet)
+                failures.onSent()
                 watch.onSent(nowMs())
             } catch (e: PortUnreachableException) {
                 onSocketUnreachable(out)
             } catch (e: Exception) {
                 // Réseau momentanément indisponible : on laisse tomber cette frame plutôt que de bloquer.
-                if (watch.onFailed(nowMs())) onSocketUnreachable(out)
+                if (failures.onFailed(nowMs())) onSocketUnreachable(out)
             }
         }
     }

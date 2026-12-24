@@ -50,13 +50,4 @@ class UdpTargetWatchTest {
         watch.onSent(9_500)
         assertEquals(listOf(false, true), changes)
     }
-
-    @Test
-    fun `reseau coupe -- un echec isole ne compte pas, une seconde d'echecs d'affilee oui`() {
-        assertFalse(watch.onFailed(1_000))
-        watch.onSent(1_033)
-        assertFalse(watch.onFailed(1_066))
-        assertFalse(watch.onFailed(2_065))
-        assertTrue(watch.onFailed(2_066))
-    }
 }
