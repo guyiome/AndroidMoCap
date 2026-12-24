@@ -99,6 +99,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -643,8 +644,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            // collectLatest : éteindre pendant le chargement l'annule, rien ne reste allumé.
-            appSettingsStore.learnedExpressionsEnabled.collectLatest { enabled ->
+            // distinctUntilChanged : DataStore republie tous les réglages dès que l'un d'eux change, et bouger le lissage des
+            // yeux rechargerait les réseaux à chaque cran. collectLatest : éteindre pendant le chargement l'annule.
+            appSettingsStore.learnedExpressionsEnabled.distinctUntilChanged().collectLatest { enabled ->
                 _uiState.update { it.copy(learnedExpressionsEnabled = enabled) }
                 learnedFaceTracker?.close()
                 learnedFaceTracker = null

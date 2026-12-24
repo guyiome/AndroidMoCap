@@ -2,7 +2,11 @@ package com.guyiome.androidmocap.tracking
 
 import kotlin.math.exp
 
-/** Ce que lit le réseau du bas du visage, dans l'ordre de ses sorties. Gauche et droite de la personne. */
+/**
+ * Ce que lit le réseau du bas du visage, dans l'ordre de ses sorties. Gauche et droite de la personne.
+ *
+ * Appris mais pas utilisés : [JAW_OPEN], que MediaPipe lit déjà bien, [JAW_FORWARD] et [NOSE_WRINKLE], pas assez fiables.
+ */
 internal enum class LearnedGesture {
     TONGUE_OUT, LEFT_CHEEK, RIGHT_CHEEK, PUCKER, SMILE, JAW_OPEN, MOUTH_LEFT, MOUTH_RIGHT, JAW_FORWARD, LIP_ROLL, NOSE_WRINKLE
 }
