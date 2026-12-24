@@ -1,2 +1,20 @@
 version: 2
-updates: [{package-ecosystem: "gradle", directory: "/", schedule: {interval: "weekly"}, open-pull-requests-limit: 5}, {package-ecosystem: "github-actions", directory: "/", schedule: {interval: "weekly"}}]
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Une seule PR pour les bibliothèques AndroidX et Compose : au-delà de la limite ci-dessus, les autres mises à jour ne sont
+    # plus proposées du tout. CameraX et MediaPipe restent à part, ils se mesurent sur téléphone avant d'être fusionnés.
+    groups:
+      androidx:
+        patterns: ["androidx.*"]
+        exclude-patterns: ["androidx.camera:*"]
+      camerax:
+        patterns: ["androidx.camera:*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+
