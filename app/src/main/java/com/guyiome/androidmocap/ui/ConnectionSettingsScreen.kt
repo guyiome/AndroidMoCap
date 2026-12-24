@@ -143,7 +143,7 @@ fun ConnectionSettingsScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(8.dp))
-                        if (uiState.vmcEnabled) {
+                        if (uiState.vmcEnabled || uiState.vmcConnecting) {
                             Button(onClick = onDisconnectVmc) { Text(stringResource(R.string.action_stop)) }
                         } else {
                             Button(onClick = { onConnectVmc(vmcHostInput) }) { Text(stringResource(R.string.action_send)) }
@@ -153,6 +153,11 @@ fun ConnectionSettingsScreen(
                         Text(
                             stringResource(R.string.connection_vmc_active_status, uiState.vmcTargetLabel),
                             color = Color(0xFF9FE7B0),
+                        )
+                    } else if (uiState.vmcConnecting && uiState.vmcTargetLabel.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.connection_status_retrying, uiState.vmcTargetLabel),
+                            color = Color(0xFFFFB74D),
                         )
                     }
                 }
@@ -231,6 +236,7 @@ fun ConnectionSettingsScreen(
                         color = when {
                             state == VTubeStudioConnectionState.ParametersRegistered -> Color(0xFF9FE7B0)
                             state is VTubeStudioConnectionState.Failed -> Color(0xFFFF8080)
+                            state == VTubeStudioConnectionState.Reconnecting -> Color(0xFFFFB74D)
                             else -> Color.White.copy(alpha = 0.8f)
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -303,5 +309,6 @@ private fun vtsStatusText(state: VTubeStudioConnectionState, targetLabel: String
     // cible) restait affiché tel quel plutôt que remplacé -- stringResource() ne détecte pas un
     // placeholder non fourni, il faut explicitement passer chaque argument attendu par la chaîne.
     VTubeStudioConnectionState.ParametersRegistered -> stringResource(R.string.connection_vts_status_connected, targetLabel)
+    VTubeStudioConnectionState.Reconnecting -> stringResource(R.string.connection_status_retrying, targetLabel)
     is VTubeStudioConnectionState.Failed -> stringResource(R.string.error_vts_connection_failed, state.reason)
 }

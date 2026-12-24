@@ -69,6 +69,7 @@
     <string name="connection_vts_section_title">VTube Studio (Plugin API)</string>
     <string name="connection_vts_ip_label">PC IP address</string>
     <string name="connection_vts_port_label">Port</string>
+    <string name="connection_status_retrying">No answer from %1$s. Retrying every 3 seconds…</string>
     <string name="connection_vts_status_disconnected">Not connected</string>
     <string name="connection_vts_status_connecting">Connecting…</string>
     <string name="connection_vts_status_awaiting_approval">Waiting for approval in VTube Studio…</string>
