@@ -180,8 +180,8 @@ an icon in the HUD bar opens its page -- no silent install. Beta versions are ne
   of telemetry is enforced rather than merely intended: the MediaPipe dependency ships Google's
   telemetry transport, and the app unregisters its backend in the manifest so that nothing can be
   sent.
-- **Required hardware**: a physical device with a front camera; the Android emulator doesn't
-  provide a usable camera feed for tracking.
+- **Required hardware**: a physical device with a front camera and an ARM processor (nearly every
+  phone has one); the Android emulator doesn't provide a usable camera feed for tracking.
 - **Minimum Android version**: Android 11 (API 30). From **Android 17 (API 37)**, local network
   access is a runtime permission: the app requests it the first time a connection is started, and
   no protocol can reach the PC until it is granted.

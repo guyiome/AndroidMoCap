@@ -24,9 +24,12 @@ PC へ送信される blendshape ストリームだけで完結します。
   失敗した場合は自動的に CPU にフォールバックします。
 - MediaPipe Face Landmarker による **52 種類の ARKit ブレンドシェイプ**、および視線方向の推定
   （MediaPipe がネイティブには提供しないため、目に関するブレンドシェイプから再構成）。
+- **ウインク・頬の膨らみ・舌出し**（実験的、デフォルトで無効）：2 つの小さなニューラルネットワークが、
+  カメラ映像から直接、スマートフォン上で校正なしに検出します。現時点では一人の顔だけで学習しています：
+  ご自身の顔での結果について、フィードバックを歓迎します。
 - **3 種類のネットワーク出力**：VMC/OSC プロトコル（Blender、Unity）、iFacialMocap/UDP プロトコル
   （VBridger）、そして VTube Studio 独自の Plugin API を介した直接統合（VTube Studio は入力として
-  VMC/OSC を受け付けません）。
+  VMC/OSC を受け付けません）。Wi-Fi の切断や受信側ソフトの再起動のあとは、送信が自動的に再開します。
 - カウントダウン付きの **オンデマンドなニュートラルポーズ校正**。
 - スマートフォンの向きに関わらず読みやすい最小限の HUD、詳細な設定項目（表示するブレンドシェイプの
   選択、低バッテリー閾値、省電力モード、478 点トラッキングメッシュのデバッグオーバーレイ）。
@@ -40,7 +43,8 @@ PC へ送信される blendshape ストリームだけで完結します。
 
 ## 動作要件
 
-- Android 11（API 30）以降。**Android 17（API 37）以降**では、初回接続時にローカルネットワークへの
+- Android 11（API 30）以降、ARM プロセッサ搭載端末（ほぼすべてのスマートフォンが該当）。
+  **Android 17（API 37）以降**では、初回接続時にローカルネットワークへの
   アクセス権限の許可を求めます。Android が LAN 上のすべての通信にこの権限を必須としているためで、
   許可しないとどのプロトコルも PC に届きません。
 - フロントカメラを備えた**実機**——Android エミュレーターはトラッキングに使用できるカメラ映像を
@@ -97,7 +101,7 @@ Google のテレメトリ送信機能が含まれていますが、本アプリ�
    リンクが変更されている場合は、公式の
    [Face landmark detection guide for Android](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/android)
    ページ（「Model」セクション）から取得し直してください。
-   - **任意**：実験的な舌出し検出機能（ステージ3、デフォルトで無効）向けの 2 つ目のモデル、
+   - **任意**：校正が必要な舌出し検出機能（実験的、デフォルトで無効）向けの 2 つ目のモデル、
      `app/src/main/assets/image_embedder.tflite`：
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`。
      このファイルがなくてもアプリは正常にビルド・動作します——この実験的機能のみが必要とします。

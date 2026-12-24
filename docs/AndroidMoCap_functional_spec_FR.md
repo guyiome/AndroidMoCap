@@ -196,8 +196,8 @@ d'installation silencieuse. Les versions beta ne sont jamais signalées.
   service tiers. L'absence de télémétrie est garantie et pas seulement voulue : la dépendance
   MediaPipe embarque le transport de télémétrie de Google, dont l'app désenregistre le backend dans
   le manifeste, de sorte que rien ne puisse partir.
-- **Matériel requis** : un appareil physique avec caméra frontale ; l'émulateur Android ne fournit
-  pas de flux caméra exploitable pour le tracking.
+- **Matériel requis** : un appareil physique avec caméra frontale et processeur ARM (presque tous les
+  téléphones) ; l'émulateur Android ne fournit pas de flux caméra exploitable pour le tracking.
 - **Version Android minimale** : Android 11 (API 30). À partir d'**Android 17 (API 37)**, l'accès
   au réseau local est une permission d'exécution : l'app la demande au premier démarrage d'une
   connexion, et aucun protocole ne peut atteindre le PC tant qu'elle n'est pas accordée.
