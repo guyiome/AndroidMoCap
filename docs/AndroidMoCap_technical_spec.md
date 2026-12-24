@@ -34,9 +34,11 @@ dependencies).
 
 ## 2. Capture pipeline
 
-`CameraController` drives CameraX with two separate use cases: `ImageAnalysis` (bound permanently
-from startup, never unbound) feeds frames to MediaPipe; `Preview` (the displayed preview) is
-added/removed independently based on power-save mode, without ever interrupting analysis.
+`CameraController` drives CameraX with two separate use cases: `ImageAnalysis` feeds frames to
+MediaPipe, `Preview` is the displayed preview. Both stay bound from startup. In power-save mode the
+preview only loses its surface: the camera stops producing it without rebuilding its session, which
+would freeze the avatar. Giving the surface back rebuilds part of the session, hence about 0.15 s
+without a frame when leaving that mode.
 
 CameraX converts each image to RGBA and rotates it to match the display. Per accepted frame (after
 target-rate filtering, see §3): copied into a `Bitmap` from a reused pool (avoids a per-frame
@@ -136,11 +138,18 @@ delivery of an ICMP "port unreachable" packet, not guaranteed depending on netwo
 the "connected" icon can therefore stay lit even without an active receiver on some networks. Never
 affects sending itself (best-effort, never blocking).
 
+When nobody is listening any more, or when the network has been failing for a second, the sender
+keeps trying by itself: a fresh socket every 3 seconds, until the receiver is back or the user
+cancels (`network/UdpTargetWatch.kt`, pure and tested). It has to be a fresh one: a connected socket
+stays tied to the network of the moment, and after a Wi-Fi cut it fails forever, even once Wi-Fi is
+back (`network/UdpSendFailures.kt`, pure and tested).
+
 ### iFacialMocap/UDP (`IFacialMocapSender`)
 
 Target: VBridger. Inverted model: the phone listens passively and displays its own local IP in
 settings; it's VBridger that initiates the connection to that IP. No network entry required on the
 phone side for this path. Same best-effort disconnection detection as VMC above, same limitation.
+After a Wi-Fi cut, sending resumes towards the same PC with a fresh socket.
 
 ### VTube Studio Plugin API (`VTubeStudioSender`)
 
@@ -160,6 +169,15 @@ OkHttp, which unconditionally proposes the `permessage-deflate` extension with n
 disable it, incompatible with VTube Studio's `websocket-sharp` server. Created parameters aren't
 automatically recognized by an existing Live2D model -- the user must map them once in VTube
 Studio's parameter editor.
+
+**Late frames and lost connections** -- VTube Studio answers every injected frame. Once four of them
+are waiting for their answer, the app skips the next ones instead of queueing them
+(`network/PendingInjections.kt`, pure and tested): the library's queue has no limit, and after 10
+seconds of the PC not reading, the avatar replayed 289 old frames in fast motion. With no answer for
+8 seconds, the connection counts as lost. A connection lost after having worked is retried every 3
+seconds, until it comes back or the user cancels; a first connection that fails and a refused
+authorization are not. The analyzed frames trigger these attempts, there is no timer: when the app
+goes to the background, they stop along with the camera.
 
 **VBridger-equivalent parameter translation** (`network/VBridgerFormulas.kt`, opt-in via
 `ConnectionSettingsStore.vtsUseVBridgerTranslation`, default off). A single, unified list of named
@@ -246,9 +264,11 @@ the device shows signs of throttling.
 lifecycle (`ON_START`/`ON_STOP`), not just Compose composition, to avoid needless listening when the
 app goes to background without being destroyed. Loading the tracking pipeline (tier, MediaPipe
 models) isn't tied to it: it happens only once, in `viewModelScope` and off the main thread for its
-blocking steps, and survives an Activity recreation (language, dark theme, multi-window).
+blocking steps, and survives an Activity recreation (language, tablet rotation).
 `rebindTrackingPipeline()` then only reattaches the camera, the orientation sensor and thermal
-polling to the new Activity.
+polling to the new Activity. Changes that Compose follows by itself no longer cause that recreation
+(`android:configChanges`: dark theme, text size, window size, keyboard), since it restarts the
+camera: the avatar froze for up to 1.1 s and the open menus closed.
 
 **Hot/cold Compose state split** -- `MainUiState` (settings, connection, calibration -- changes
 rarely) is separated from the `trackingFrame` flow (blendshapes, latency, detection -- changes at
@@ -341,6 +361,9 @@ Flogger's caller detection (a transitive MediaPipe dependency), the source of a 
 this option. Without release signing environment variables, `assembleRelease` falls back to debug
 signing -- only to allow testing a minified release build locally (`adb install`), the publishing
 workflow always has the real variables.
+
+The APK only carries the native libraries for ARM phones (`abiFilters`). MediaPipe's x86 ones,
+useful to emulators only, made up almost half of it.
 
 A second workflow (`.github/workflows/ci.yml`) triggers on every pull request and every push to
 `main`: debug build (unsigned, no secret required) + unit tests + lint, to give an objective signal

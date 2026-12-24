@@ -35,9 +35,11 @@ récentes).
 
 ## 2. Pipeline de capture
 
-`CameraController` pilote CameraX en deux usages séparés : `ImageAnalysis` (lié en permanence dès
-le démarrage, jamais débindé) fournit les frames à MediaPipe ; `Preview` (l'aperçu affiché) est
-ajouté/retiré indépendamment selon le mode économie d'énergie, sans jamais interrompre l'analyse.
+`CameraController` pilote CameraX en deux usages séparés : `ImageAnalysis` fournit les frames à
+MediaPipe, `Preview` est l'aperçu affiché. Les deux restent liés dès le démarrage. En mode économie
+d'énergie, l'aperçu perd seulement sa surface : la caméra cesse de le produire sans refaire sa
+session, ce qui figerait l'avatar. Lui rendre sa surface en refait une partie, d'où environ 0,15 s
+sans image à la sortie de ce mode.
 
 CameraX convertit chaque image en RGBA et la tourne dans le sens de l'affichage. Par frame acceptée
 (après filtrage du débit cible, voir §3) : copie dans un `Bitmap` d'un pool réutilisé (évite une
@@ -143,12 +145,18 @@ la délivrance d'un paquet ICMP "port injoignable", non garantie selon la config
 l'icône "connecté" peut donc rester allumée même sans récepteur actif sur certains réseaux.
 N'affecte jamais l'envoi lui-même (best-effort, jamais bloquant).
 
+Quand plus personne n'écoute, ou quand le réseau échoue depuis une seconde, l'envoi retente tout
+seul : un socket neuf toutes les 3 secondes, jusqu'à ce que le récepteur revienne ou que
+l'utilisateur annule (`network/UdpTargetWatch.kt`, pur et testé). Il en faut un neuf : un socket
+connecté reste attaché au réseau du moment, et après une coupure de Wi-Fi il échoue pour toujours,
+même le Wi-Fi revenu (`network/UdpSendFailures.kt`, pur et testé).
+
 ### iFacialMocap/UDP (`IFacialMocapSender`)
 
 Cible : VBridger. Modèle inversé : le téléphone écoute passivement et affiche sa propre IP locale
 dans les réglages ; c'est VBridger qui initie la connexion vers cette IP. Aucune saisie réseau
 requise côté téléphone pour ce chemin. Même détection de déconnexion best-effort que VMC ci-dessus,
-même limite.
+même limite. Après une coupure de Wi-Fi, l'envoi reprend vers le même PC avec un socket neuf.
 
 ### VTube Studio Plugin API (`VTubeStudioSender`)
 
@@ -168,6 +176,16 @@ testable en JVM) -- pas OkHttp, qui propose systématiquement l'extension `perme
 réglage public pour la désactiver, incompatible avec le serveur `websocket-sharp` de VTube Studio.
 Les paramètres créés ne sont pas automatiquement reconnus par un modèle Live2D existant --
 l'utilisateur doit les mapper une fois dans l'éditeur de paramètres de VTube Studio.
+
+**Images en retard et connexions perdues** -- VTube Studio répond à chaque image injectée. Quand
+quatre d'entre elles attendent leur réponse, l'app saute les suivantes au lieu de les mettre en file
+(`network/PendingInjections.kt`, pur et testé) : la file de la bibliothèque n'a pas de limite, et
+après 10 secondes sans lecture côté PC, l'avatar rejouait 289 vieilles images en accéléré. Sans
+réponse depuis 8 secondes, la connexion est considérée comme perdue. Une connexion perdue après
+avoir marché est retentée toutes les 3 secondes, jusqu'à ce qu'elle revienne ou que l'utilisateur
+annule ; une première connexion qui échoue et une autorisation refusée ne le sont pas. Ce sont les
+images analysées qui déclenchent ces essais, sans minuterie : app en arrière-plan, ils s'arrêtent
+avec la caméra.
 
 **Traduction des paramètres équivalents à VBridger** (`network/VBridgerFormulas.kt`, optionnelle via
 `ConnectionSettingsStore.vtsUseVBridgerTranslation`, désactivée par défaut). Une seule liste
@@ -259,8 +277,11 @@ vie réel de l'Activity (`ON_START`/`ON_STOP`), pas seulement sur la composition
 une écoute inutile quand l'app passe en arrière-plan sans être détruite. Le chargement du pipeline
 de tracking (palier, modèles MediaPipe) n'y est pas lié : il n'a lieu qu'une fois, dans
 `viewModelScope` et hors du thread principal pour ses étapes bloquantes, et survit à une recréation
-de l'Activity (langue, thème sombre, multi-fenêtre). `rebindTrackingPipeline()` ne rattache alors à
-la nouvelle Activity que la caméra, le capteur d'orientation et le sondage thermique.
+de l'Activity (langue, rotation d'une tablette). `rebindTrackingPipeline()` ne rattache alors à la
+nouvelle Activity que la caméra, le capteur d'orientation et le sondage thermique. Les changements
+que Compose suit tout seul n'entraînent plus cette recréation (`android:configChanges` : thème
+sombre, taille du texte, taille de la fenêtre, clavier), car elle redémarre la caméra : l'avatar se
+figeait jusqu'à 1,1 s et les menus ouverts se refermaient.
 
 **Découplage état chaud / état froid** -- `MainUiState` (réglages, connexion, calibration -- change
 rarement) est séparé du flux `trackingFrame` (blendshapes, latence, détection -- change à 15-30 Hz)
@@ -363,6 +384,9 @@ MediaPipe), source d'un crash au lancement sans cette option. Sans variables d'e
 signature release, `assembleRelease` retombe sur la signature debug -- seulement pour permettre de
 tester un build release minifié en local (`adb install`), le workflow de publication a toujours les
 vraies variables.
+
+L'APK n'embarque que les bibliothèques natives des téléphones ARM (`abiFilters`). Celles de
+MediaPipe pour x86, utiles aux seuls émulateurs, en faisaient presque la moitié.
 
 Second workflow (`.github/workflows/ci.yml`) déclenché sur chaque pull request et chaque push sur
 `main` : build debug (non signé, aucun secret nécessaire) + tests unitaires + lint, pour donner un
