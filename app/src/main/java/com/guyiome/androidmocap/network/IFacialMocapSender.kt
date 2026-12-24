@@ -60,9 +60,19 @@ class IFacialMocapSender(
             append("=head#$pitch,$yaw,$roll,0,0,0|rightEye#$rightPitch,$rightYaw,0|leftEye#$leftPitch,$leftYaw,0|")
         }
 
-        /** MediaPipe utilise le suffixe "Left"/"Right" (ex. eyeBlinkLeft), iFacialMocap utilise "_L"/"_R". */
+        /**
+         * Ici, gauche et droite sont le sens du mouvement, pas un côté du visage : iFacialMocap garde le nom
+         * entier, et VBridger lit la bouche de côté sous ces noms-là (voir `VBridgerFormulas`, MouthX).
+         */
+        private val DIRECTION_NAMES = setOf("mouthLeft", "mouthRight", "jawLeft", "jawRight")
+
+        /**
+         * MediaPipe utilise le suffixe "Left"/"Right" (ex. eyeBlinkLeft), iFacialMocap utilise "_L"/"_R", sauf
+         * pour [DIRECTION_NAMES].
+         */
         internal fun toIFacialMocapName(mediaPipeName: String): String? = when {
             mediaPipeName == "_neutral" -> null
+            mediaPipeName in DIRECTION_NAMES -> mediaPipeName
             mediaPipeName.endsWith("Left") -> mediaPipeName.removeSuffix("Left") + "_L"
             mediaPipeName.endsWith("Right") -> mediaPipeName.removeSuffix("Right") + "_R"
             else -> mediaPipeName
