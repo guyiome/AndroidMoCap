@@ -71,7 +71,9 @@ affichage. `OneEuroFilter` lisse l'ouverture tirée de l'EAR (coupure adaptative
 est fortement lissée, un vrai clignement passe sans retard perceptible) pour ne pas confondre une
 dérive du suivi de landmarks pendant une fermeture tenue avec une vraie réouverture. La référence
 "fermé" (`AdaptiveEarFloor`) est auto-adaptative par œil plutôt qu'une constante fixe : un seuil
-mesuré face caméra ne tient pas à d'autres angles de prise de vue.
+mesuré face caméra ne tient pas à d'autres angles de prise de vue. Quand la détection expérimentale
+des clins d'œil, des joues et de la langue est active (§7), elle remplace une partie des blendshapes
+juste après cette correction.
 
 Le bouton de calibrage (`MainHud`) se teinte en rouge si une dérive de la pose calibrée est détectée
 (visage au repos mais pose qui ne revient pas près de zéro, ou perte de détection du visage puis
@@ -237,7 +239,8 @@ haut de chaque image (`RotationMath.uprightQuarterTurns()`, transmis par `ImageP
 lu sur le capteur d'orientation (`DeviceOrientationTracker`), avec une bascule à 55° plutôt que 45°
 contre les allers-retours. Landmarks et pose de tête restent dans le repère de l'image reçue : rien
 ne change en aval. Limite restante : les blendshapes sont toujours calculés sur un visage couché, et
-un œil est alors lu plus fermé que l'autre.
+un œil est alors lu plus fermé que l'autre. La détection expérimentale des clins d'œil, des joues et
+de la langue (§7) compense cet écart.
 
 **Mouvement du téléphone** -- MediaPipe donne la pose de tête par rapport à la caméra. Le roulis du
 téléphone depuis le calibrage (tourné comme un volant) en est retranché
@@ -302,13 +305,35 @@ volumineux), mode `VIDEO`, sortie de 52 blendshapes ARKit. Limitation structurel
 `tongueOut` n'est jamais restitué de façon fiable (la langue n'existe pas dans la topologie du mesh
 de landmarks, qui ne modélise que la surface visible du visage) ; `cheekPuff` est également peu
 fiable en pratique mais pour une raison différente (déformation de surface bien présente dans le
-mesh, manque de couverture du modèle plutôt qu'impossibilité structurelle), et n'a pas de
-mitigation.
+mesh, manque de couverture du modèle plutôt qu'impossibilité structurelle). Les deux détections
+expérimentales ci-dessous, désactivées par défaut, y remédient.
+
+**Détection des clins d'œil, des joues et de la langue** -- deux petits réseaux de convolution
+propres à l'app (44 209 et 62 651 poids) lisent directement l'image de la caméra. Ils sont calculés
+en Kotlin pur (`tracking/SmallConvNet.kt`), sans bibliothèque ni délégué GPU, et leurs poids
+(`learned_eyes.bin`, `learned_mouth.bin`) sont versionnés avec le code. `tracking/FaceRegions.kt`
+repère un carré par œil et un pour le bas du visage, alignés sur le visage (`FaceFrame.kt`) : ils ne
+dépendent pas de la tenue du téléphone. Le réseau des yeux lit les deux yeux, le gauche en miroir,
+avec les clignements vus par MediaPipe et l'angle sous lequel la caméra voit le visage. L'autre
+demande plus de deux fois le calcul des deux yeux : il tourne sur son propre thread et sa réponse
+sert à une image suivante, pour ne pas retarder le tracking. Mesuré le 24 décembre 2026 : 7 ms de
+plus par image sur un ROG Phone II, 3 ms sur un RedMagic 11 Pro, et 20 à 32 % d'un cœur de
+processeur.
+
+`tracking/LearnedExpressions.kt` traduit ces réponses en blendshapes, après la correction du
+clignement (§2) et avant le mode miroir. Un œil fermé le reste tant que le réseau n'est pas sûr
+qu'il s'est rouvert, et au-delà de 30° de rotation de tête l'œil le plus loin, à moitié caché par le
+nez, suit progressivement l'autre (`tracking/EyeClosure.kt`). Pour le bas du visage, la valeur du
+milieu des trois dernières réponses écarte les images isolées. Les paupières mi-closes et le
+plissement viennent toujours de MediaPipe, avec la même valeur des deux côtés. Les réseaux ont
+appris sur des poses filmées par quatre caméras synchronisées, sur un **seul visage** : d'où le
+classement en "expérimental", tant qu'ils n'ont pas été vérifiés sur d'autres. Quand cette détection
+est active, celle qui suit n'est pas utilisée.
 
 **Détection de la langue tirée** -- mitigation applicative pour `tongueOut`, construite en dehors du
 mesh : une porte grossière sur le blendshape `jawOpen` existant, suivie de la classification d'une
 image de la bouche. Cette image, un carré aligné sur le visage, est découpée et redressée
-(`tracking/LipLandmarks.kt`, `MouthCropBitmap.kt`), décrite par l'`ImageEmbedder` de MediaPipe
+(`tracking/LipLandmarks.kt`, `FaceCropBitmap.kt`), décrite par l'`ImageEmbedder` de MediaPipe
 (second modèle, `image_embedder.tflite`, lui aussi téléchargé manuellement, chargé seulement si la
 détection est activée), puis notée par un petit modèle linéaire (régression ridge,
 `TongueEmbeddingClassifier.kt`). Ce modèle est appris sur une calibration personnelle en trois
@@ -347,7 +372,8 @@ Suite de tests unitaires JVM pur (`app/src/test/`, aucune dépendance Android/Ro
 qui ne dépend pas directement du framework Android/MediaPipe/CameraX -- exemples : `RotationMath`
 (conversions matrice/Euler, roulis du téléphone, direction du haut de l'image),
 `computeEyeGazeDegrees`, `isFrameDue` et `steadyFrameRate` (§3), `LatestFrameWorker` (§2),
-`trainTongueClassifier` (§7), `VBridgerFormulas` (le registre de formules ARKit -> VBridger, §4).
+`SmallConvNet` et `trainTongueClassifier` (§7), `VBridgerFormulas` (le registre de formules ARKit ->
+VBridger, §4).
 Détail fonction par fonction, avec les raisons explicites de ce qui n'est volontairement pas
 couvert, dans `AndroidMoCap_unit_tests_FR.md`.
 
@@ -383,8 +409,9 @@ Licence : PolyForm Shield 1.0.0 (voir `../LICENSE`), CLA en place pour les contr
 Les limitations connues sont documentées directement dans la section concernée plutôt que dans une
 liste séparée : palier `COMPATIBLE` en dessous de son débit cible (§3), comportement non défini sur
 grand écran/tablette (§6), un œil lu plus fermé que l'autre téléphone à l'horizontale (§6),
-inclinaison et pivotement du téléphone non compensés (§6), calibration de la langue tirée à refaire
-si le téléphone bouge (§7), traductions FR/EN pas encore validées par un locuteur natif (§11).
+inclinaison et pivotement du téléphone non compensés (§6), détection des clins d'œil, des joues et
+de la langue apprise sur un seul visage (§7), calibration de la langue tirée à refaire si le
+téléphone bouge (§7), traductions FR/EN pas encore validées par un locuteur natif (§11).
 
 ## 11. Localisation
 

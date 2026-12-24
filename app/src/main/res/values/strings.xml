@@ -39,7 +39,7 @@
     <string name="cd_calibrate_anomaly_detected">Recenter (pose drift detected)</string>
     <string name="settings_title">Settings</string>
     <string name="cd_low_battery">Low battery</string>
-    <string name="cd_tongue_performance_warning">Tongue-out detection is straining the device -- tap to open the setting</string>
+    <string name="cd_experimental_performance_warning">An experimental detection is straining the device -- tap to open the setting</string>
 
     <!-- Camera permission -->
     <string name="camera_permission_rationale">The front camera is required for facial capture.</string>
@@ -154,6 +154,10 @@
 
     <!-- Experimental features screen -->
     <string name="experimental_features_title">Experimental features</string>
+    <string name="experimental_learned_expressions_title">Winks, cheeks and tongue</string>
+    <string name="experimental_learned_expressions_description">Off by default, experimental. Better winks, puffed cheeks and tongue-out, with no calibration.</string>
+    <string name="experimental_eye_smoothing">Eye smoothing: %1$d of %2$d</string>
+    <string name="experimental_eye_smoothing_description">Higher is softer, but slower to react.</string>
     <string name="experimental_tongue_detection_title">Tongue-out detection</string>
     <string name="experimental_tongue_detection_description">Off by default, experimental. Recalibrate after moving the phone.</string>
     <string name="experimental_tongue_not_calibrated">Not calibrated: your tongue won\'t be detected.</string>
@@ -199,7 +203,7 @@
     <string name="settings_no_connection_type_subtitle">No type selected</string>
     <string name="settings_display_subtitle">Tracking mesh overlay, mirror mode</string>
     <string name="settings_comfort_subtitle">Power save, battery, language</string>
-    <string name="settings_experimental_subtitle">Tongue-out detection</string>
+    <string name="settings_experimental_subtitle">Winks, cheeks, tongue</string>
     <string name="settings_advanced_subtitle">Diagnostics, logs</string>
 
     <!-- Errors (MainViewModel, non-@Composable, resolved via Context/Application) -->

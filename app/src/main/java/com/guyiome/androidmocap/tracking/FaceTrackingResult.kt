@@ -38,4 +38,6 @@ data class FaceTrackingResult(
      */
     val imageWidthPx: Int = 0,
     val imageHeightPx: Int = 0,
+    /** Sous quel angle la caméra voit le visage, quelles que soient la calibration et la tenue du téléphone. */
+    val seenAngles: SeenAngles = SeenAngles.FACING,
 )

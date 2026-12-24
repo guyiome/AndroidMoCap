@@ -41,15 +41,24 @@ visual feedback.
   Automatic fallback from GPU delegate to CPU if GPU initialization fails.
 - Computation of 52 ARKit-format blendshapes from the front camera (MediaPipe Face Landmarker). Two
   blendshapes (`tongueOut`, `cheekPuff`) aren't reliably restituted by this model -- a limitation of
-  the model itself, not an app bug. `tongueOut` benefits from an experimental alternative detection
-  path (see below); `cheekPuff` remains without mitigation.
-- **Experimental tongue-out detection** (`tongueOut`) -- a dedicated cascade (open-mouth gate →
-  classification of the mouth image by a small model learned during a personal calibration),
-  toggleable under "Experimental features" (§3.4). The calibration records three poses: tongue out,
-  tongue in, then mouth wide open. It has to be redone whenever the phone has moved, otherwise the
-  tongue may no longer be detected; calibrations from previous versions are ignored. Once the
-  calibration is done, the value is sent to the network protocols (§3.3), not just displayed locally
-  -- classified as "Experimental" due to a residual risk of an isolated false positive.
+  the model itself, not an app bug. Two experimental detections, off by default, make up for it (see
+  below).
+- **Experimental winks, cheeks and tongue detection** -- reads the eyes and the lower half of the
+  face straight from the camera image, on the phone, with no calibration. It takes over from
+  MediaPipe for winks and blinks (head turned included), puffed cheeks (`cheekPuff`) and the tongue
+  (`tongueOut`), and helps it with the pucker, the smile, the mouth pulled sideways and the lower
+  lip rolled in. Toggleable under "Experimental features" (§3.4), with a five-step slider for eye
+  smoothing. Classified as "Experimental" because it has learned from a single face so far. Known
+  weak spot: a phone placed well below the face, where the tongue is seen less and a wide smile can
+  close an eye.
+- **Experimental tongue-out detection** (`tongueOut`), older, not used while the previous one is on
+  -- a dedicated cascade (open-mouth gate → classification of the mouth image by a small model
+  learned during a personal calibration), toggleable under "Experimental features" (§3.4). The
+  calibration records three poses: tongue out, tongue in, then mouth wide open. It has to be redone
+  whenever the phone has moved, otherwise the tongue may no longer be detected; calibrations from
+  previous versions are ignored. Once the calibration is done, the value is sent to the network
+  protocols (§3.3), not just displayed locally -- classified as "Experimental" due to a residual
+  risk of an isolated false positive.
 - Gaze direction estimation (per eye, pitch/yaw) reconstructed from directional blendshapes
   (`eyeLookUp/Down/In/OutLeft/Right`), since MediaPipe doesn't provide this natively.
 - Head rotation estimation from the facial transformation matrix provided by MediaPipe, with the
@@ -105,14 +114,15 @@ The phone and the receiving PC must be on the same local Wi-Fi network in all th
 - **Minimal HUD bar**, always shown over the full-screen camera preview: face-detection indicator,
   connect/disconnect button, calibration button (with countdown ring), settings access. Each icon
   rotates in place to stay readable regardless of the angle the phone is held or set down at.
-- **Settings screen**, organized into a 6-category menu (each its own screen, back to the menu via
-  a standard arrow or the system back button/gesture): Display (tracking mesh overlay, mirror mode),
+- **Settings screen**, organized into a 6-category menu (each its own screen, back to the menu via a
+  standard arrow or the system back button/gesture): Display (tracking mesh overlay, mirror mode),
   Displayed blendshapes (the blendshape selection screen, see below), Connection (type + network
   target, only the sub-block for the chosen type is shown), Comfort (power-save mode, low-battery
-  alert threshold, app language), Experimental features (tongue-out detection toggle + access to its
-  dedicated calibration screen, see above), Advanced (diagnostics -- active tier, GPU/CPU delegate,
-  face detected, inference latency, calibration state -- and log level / log file sharing, merged
-  into one category since both mainly serve troubleshooting).
+  alert threshold, app language), Experimental features (winks, cheeks and tongue detection toggle +
+  eye smoothing; while it is off, tongue-out detection toggle + access to its dedicated calibration
+  screen, see above), Advanced (diagnostics -- active tier, GPU/CPU delegate, face detected,
+  inference latency, calibration state -- and log level / log file sharing, merged into one category
+  since both mainly serve troubleshooting).
 - **Mirror mode** (Display category, on by default): mirrors head orientation, gaze, and every
   left/right blendshape together, matching the always-mirrored camera preview -- turning your head
   right turns the avatar toward the right of the screen, like looking at yourself in a mirror.
@@ -120,13 +130,13 @@ The phone and the receiving PC must be on the same local Wi-Fi network in all th
   own right).
 - **Displayed-blendshapes selection screen**: full catalog of the 52 ARKit blendshapes, grouped by
   category (eyebrows, eyes, cheeks, nose, jaw, mouth, tongue), with search, plus a "Deselect all"
-  button. Shows the live value of each checked blendshape on the main screen. A discreet warning icon
-  next to blendshapes known to be poorly restituted by MediaPipe (`jawForward`, `jawLeft`, `jawRight`,
-  `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`) -- informational, doesn't prevent selection. Not
-  kept across sessions by default, but persistence can be enabled in the same screen. Each
+  button. Shows the live value of each checked blendshape on the main screen. A discreet warning
+  icon next to blendshapes known to be poorly restituted by MediaPipe (`jawForward`, `jawLeft`,
+  `jawRight`, `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`) -- informational, doesn't prevent
+  selection; the last two lose it while the experimental winks, cheeks and tongue detection is on.
+  Not kept across sessions by default, but persistence can be enabled in the same screen. Each
   blendshape also has a weight slider (×0.5 to ×2, always remembered), applied to the displayed and
-  sent values whether it's checked or not; a "Reset" button sets them all
-  back to ×1.
+  sent values whether it's checked or not; a "Reset" button sets them all back to ×1.
 - **Navigation**: every overlay screen (settings and its 6 categories, blendshape selection) closes
   via a standard back arrow, the hardware back button, or the system swipe gesture (predictive back,
   Android 13+) -- all three trigger the same action.

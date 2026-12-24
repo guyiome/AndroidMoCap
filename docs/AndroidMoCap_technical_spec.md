@@ -68,7 +68,9 @@ before any network sending or display. `OneEuroFilter` smooths the openness deri
 (adaptive cutoff: a slow drift is heavily smoothed, a genuine blink goes through with no noticeable
 delay) so that landmark-tracking drift during a held closure isn't mistaken for a genuine reopening.
 The "closed" reference (`AdaptiveEarFloor`) is self-adaptive per eye rather than a fixed constant,
-since a reference measured face-on doesn't hold at other camera angles.
+since a reference measured face-on doesn't hold at other camera angles. When the experimental winks,
+cheeks and tongue detection is on (§7), it replaces part of the blendshapes right after this
+correction.
 
 The calibration button (`MainHud`) turns red if a drift in the calibrated pose is detected (face at
 rest but pose not returning close to zero, or a loss of face detection followed by redetection) --
@@ -225,7 +227,8 @@ the top of each image is (`RotationMath.uprightQuarterTurns()`, passed through
 `ImageProcessingOptions`), read from the orientation sensor (`DeviceOrientationTracker`), switching
 at 55° rather than 45° to avoid going back and forth. Landmarks and head pose stay in the received
 image's coordinates: nothing changes downstream. Remaining limitation: blendshapes are still
-computed on a face lying on its side, and one eye then reads as more closed than the other.
+computed on a face lying on its side, and one eye then reads as more closed than the other. The
+experimental winks, cheeks and tongue detection (§7) evens that out.
 
 **Phone motion** -- MediaPipe gives the head pose relative to the camera. The phone's roll since
 calibration (turned like a steering wheel) is subtracted from it
@@ -286,12 +289,32 @@ every bump by grepping logcat for `CctTransportBackend` -- nothing should appear
 reliably restituted (the tongue doesn't exist in the landmark mesh's topology, which only models the
 visible face surface); `cheekPuff` is also unreliable in practice but for a different reason (the
 surface deformation is well present in the mesh, a model-coverage gap rather than a structural
-impossibility), and has no mitigation.
+impossibility). The two experimental detections below, off by default, make up for it.
+
+**Winks, cheeks and tongue detection** -- two small convolutional networks of the app's own (44,209
+and 62,651 weights) read the camera image directly. They are computed in plain Kotlin
+(`tracking/SmallConvNet.kt`), with no library or GPU delegate, and their weights
+(`learned_eyes.bin`, `learned_mouth.bin`) are versioned with the code. `tracking/FaceRegions.kt`
+picks out one square per eye and one for the lower half of the face, aligned with the face
+(`FaceFrame.kt`): they don't depend on how the phone is held. The eye network reads both eyes, the
+left one mirrored, along with MediaPipe's blinks and the angle at which the camera sees the face.
+The other one takes more than twice the computation of both eyes: it runs on its own thread and its
+answer is used on a later frame, so that tracking isn't held up. Measured on 24 Dec 2026: 7 ms more
+per frame on a ROG Phone II, 3 ms on a RedMagic 11 Pro, and 20 to 32% of one CPU core.
+
+`tracking/LearnedExpressions.kt` turns these answers into blendshapes, after the blink correction
+(§2) and before mirror mode. A closed eye stays closed until the network is sure it has reopened,
+and past 30° of head rotation the far eye gradually follows the near one, half hidden by the nose
+(`tracking/EyeClosure.kt`). For the lower half of the face, the median of the last three answers
+filters out isolated frames. Half-closed eyes and squinting still come from MediaPipe, with the same
+value on both sides. The networks learned from poses filmed by four synchronized cameras, on a
+**single face**: hence the "experimental" label, until they have been checked on others. While this
+detection is on, the one below isn't used.
 
 **Tongue-out detection** -- application-level mitigation for `tongueOut`, built outside the mesh: a
 rough gate on the existing `jawOpen` blendshape, followed by the classification of an image of the
 mouth. That image, a square aligned with the face, is cropped and straightened
-(`tracking/LipLandmarks.kt`, `MouthCropBitmap.kt`), described by MediaPipe `ImageEmbedder` (a second
+(`tracking/LipLandmarks.kt`, `FaceCropBitmap.kt`), described by MediaPipe `ImageEmbedder` (a second
 model, `image_embedder.tflite`, also downloaded manually, loaded only when detection is enabled),
 then scored by a small linear model (ridge regression, `TongueEmbeddingClassifier.kt`). That model
 is learned from a personal calibration in three poses: tongue out, tongue in, mouth wide open with
@@ -326,7 +349,8 @@ Pure JVM unit test suite (`app/src/test/`, no Android/Robolectric dependency),
 `./gradlew testDebugUnitTest`. Philosophy: extract into pure, testable functions any computation
 that doesn't directly depend on the Android/MediaPipe/CameraX framework -- examples: `RotationMath`
 (matrix/Euler conversions, phone roll, direction of the image's top), `computeEyeGazeDegrees`,
-`isFrameDue` and `steadyFrameRate` (§3), `LatestFrameWorker` (§2), `trainTongueClassifier` (§7),
+`isFrameDue` and `steadyFrameRate` (§3), `LatestFrameWorker` (§2), `SmallConvNet` and
+`trainTongueClassifier` (§7),
 `VBridgerFormulas` (the ARKit-to-VBridger formula registry, §4). Function-by-function detail, with
 explicit reasons for what's deliberately not covered, in `AndroidMoCap_unit_tests.md`.
 
@@ -360,8 +384,9 @@ License: PolyForm Shield 1.0.0 (see `../LICENSE`), a CLA in place for external c
 Known limitations are documented directly in the relevant section rather than in a separate list:
 `COMPATIBLE` tier below its target rate (§3), undefined behavior on large screens/tablets (§6), one
 eye reading as more closed than the other with the phone held sideways (§6), phone tilt and pan not
-compensated (§6), tongue-out calibration to redo when the phone moves (§7), FR/EN translations not
-yet validated by a native speaker (§11).
+compensated (§6), winks, cheeks and tongue detection learned from a single face (§7), tongue-out
+calibration to redo when the phone moves (§7), FR/EN translations not yet validated by a native
+speaker (§11).
 
 ## 11. Localization
 

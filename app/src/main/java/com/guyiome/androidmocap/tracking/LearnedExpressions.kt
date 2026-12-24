@@ -1,0 +1,136 @@
+package com.guyiome.androidmocap.tracking
+
+import kotlin.math.exp
+
+/** Ce que lit le réseau du bas du visage, dans l'ordre de ses sorties. Gauche et droite de la personne. */
+internal enum class LearnedGesture {
+    TONGUE_OUT, LEFT_CHEEK, RIGHT_CHEEK, PUCKER, SMILE, JAW_OPEN, MOUTH_LEFT, MOUTH_RIGHT, JAW_FORWARD, LIP_ROLL, NOSE_WRINKLE
+}
+
+/**
+ * Scores bruts des réseaux, de 0 à 1. [mouth] suit l'ordre de [LearnedGesture] ; `null` quand rien de neuf n'est arrivé depuis
+ * l'image précédente, le bas du visage étant lu sur un autre fil.
+ */
+internal class LearnedFaceScores(val leftEye: Float, val rightEye: Float, val mouth: FloatArray?)
+
+/** Lissage des yeux par cran, en millisecondes. */
+internal val EYE_SMOOTHING_MS = listOf(25f, 45f, 70f, 100f, 140f)
+internal const val DEFAULT_EYE_SMOOTHING_LEVEL = 2
+
+/** Un oeil se ferme plus vite qu'il ne s'ouvre, comme en vrai : même bien lissé, un clignement bref ne se perd pas. */
+private const val EYE_CLOSING_SPEEDUP = 0.6f
+private const val MOUTH_SMOOTHING_MS = 70f
+
+/** Part laissée aux gestes que MediaPipe voit aussi : son propre score reste maître de l'intensité maximale. */
+private const val SHARED_GESTURE_GAIN = 0.8f
+
+/** Blendshapes que ces réseaux rendent fiables, contrairement à MediaPipe seul (voir [BlendshapeCatalog.unreliable]). */
+internal val LEARNED_RELIABLE_BLENDSHAPES = setOf("cheekPuff", "tongueOut")
+
+/**
+ * Remplace, dans les blendshapes de MediaPipe, ceux que les réseaux de [LearnedFaceTracker] lisent mieux : yeux, joues, langue,
+ * moue, et dans une moindre mesure sourire, bouche de côté et lèvre rentrée. Pur, un seul fil. À placer avant le mode miroir :
+ * gauche et droite sont celles de la personne.
+ *
+ * ⚠️ Appris le 23 et le 24 décembre 2026 sur **un seul visage** : à confirmer sur d'autres avant de l'activer par défaut.
+ */
+internal class LearnedExpressions {
+    private val eyes = EyeClosure()
+    private var leftEye = 0f
+    private var rightEye = 0f
+    private val mouth = FloatArray(LearnedGesture.entries.size)
+    private val target = FloatArray(LearnedGesture.entries.size)
+    private var previous = FloatArray(LearnedGesture.entries.size)
+    private var beforePrevious = FloatArray(LearnedGesture.entries.size)
+
+    /** Langue tirée, de 0 à 1. À part : MediaPipe n'a pas ce blendshape. */
+    val tongueOut: Float get() = mouth[LearnedGesture.TONGUE_OUT.ordinal]
+
+    /** Visage perdu : rien ne doit rester figé, ni ressurgir à son retour. */
+    fun reset() {
+        eyes.reset()
+        leftEye = 0f
+        rightEye = 0f
+        listOf(mouth, target, previous, beforePrevious).forEach { it.fill(0f) }
+    }
+
+    fun apply(
+        scores: LearnedFaceScores,
+        blendshapes: List<BlendshapeScore>,
+        seen: SeenAngles,
+        elapsedMs: Long,
+        eyeSmoothingLevel: Int = DEFAULT_EYE_SMOOTHING_LEVEL,
+    ): List<BlendshapeScore> {
+        val raw = blendshapes.associate { it.name to it.score }
+        fun score(name: String) = raw[name] ?: 0f
+        val elapsed = elapsedMs.coerceIn(1L, 200L).toFloat()
+
+        val (left, right) = eyes.update(scores.leftEye, scores.rightEye, seen.yaw)
+        val eyeMs = EYE_SMOOTHING_MS[(eyeSmoothingLevel - 1).coerceIn(EYE_SMOOTHING_MS.indices)]
+        leftEye = smoothEye(leftEye, left, elapsed, eyeMs)
+        rightEye = smoothEye(rightEye, right, elapsed, eyeMs)
+
+        scores.mouth?.let { updateMouthTargets(it, score("jawOpen"), seen.pitch) }
+        for (i in mouth.indices) mouth[i] = smooth(mouth[i], target[i], elapsed, MOUTH_SMOOTHING_MS)
+
+        // Yeux ouverts pour le réseau : la moitié du score de MediaPipe garde les paupières mi-closes. Le même des deux côtés,
+        // celui de l'oeil le plus ouvert : téléphone couché, MediaPipe voit un oeil plus fermé et plus plissé que l'autre. Ce
+        // n'est pas le visage : l'écart ne suit pas une image en miroir, et change d'oeil quand on retourne le téléphone.
+        val halfClosed = minOf(score("eyeBlinkLeft"), score("eyeBlinkRight")) / 2
+        val squint = minOf(score("eyeSquintLeft"), score("eyeSquintRight"))
+        val replaced = mapOf(
+            "eyeBlinkLeft" to maxOf(leftEye, halfClosed),
+            "eyeBlinkRight" to maxOf(rightEye, halfClosed),
+            "eyeSquintLeft" to squint,
+            "eyeSquintRight" to squint,
+            "cheekPuff" to maxOf(gesture(LearnedGesture.LEFT_CHEEK), gesture(LearnedGesture.RIGHT_CHEEK)),
+            "mouthPucker" to maxOf(score("mouthPucker"), gesture(LearnedGesture.PUCKER)),
+            "mouthSmileLeft" to shared(score("mouthSmileLeft"), LearnedGesture.SMILE),
+            "mouthSmileRight" to shared(score("mouthSmileRight"), LearnedGesture.SMILE),
+            "mouthLeft" to shared(score("mouthLeft"), LearnedGesture.MOUTH_LEFT),
+            "mouthRight" to shared(score("mouthRight"), LearnedGesture.MOUTH_RIGHT),
+            "mouthRollLower" to shared(score("mouthRollLower"), LearnedGesture.LIP_ROLL),
+        )
+        return blendshapes.map { shape -> replaced[shape.name]?.let { shape.copy(score = it) } ?: shape }
+    }
+
+    /** Valeur du milieu sur les trois dernières réponses : une image isolée ne déclenche rien. */
+    private fun updateMouthTargets(scores: FloatArray, jawOpen: Float, seenPitch: Float) {
+        for (i in target.indices) {
+            val middle = middleOf(scores[i], previous[i], beforePrevious[i])
+            target[i] = if (i == LearnedGesture.TONGUE_OUT.ordinal) {
+                learnedTongueOut(middle, jawOpen, seenPitch)
+            } else {
+                ramp(middle, GESTURE_OFF, GESTURE_FULL)
+            }
+        }
+        val recycled = beforePrevious
+        beforePrevious = previous
+        previous = scores.copyInto(recycled)
+    }
+
+    private fun gesture(gesture: LearnedGesture) = mouth[gesture.ordinal]
+    private fun shared(score: Float, gesture: LearnedGesture) = maxOf(score, gesture(gesture) * SHARED_GESTURE_GAIN)
+
+    private fun smoothEye(value: Float, target: Float, elapsedMs: Float, smoothingMs: Float) =
+        smooth(value, target, elapsedMs, if (target > value) smoothingMs * EYE_CLOSING_SPEEDUP else smoothingMs)
+
+    private fun smooth(value: Float, target: Float, elapsedMs: Float, smoothingMs: Float) =
+        value + (target - value) * (1f - exp(-elapsedMs / smoothingMs))
+
+    private fun middleOf(a: Float, b: Float, c: Float) = maxOf(minOf(a, b), minOf(maxOf(a, b), c))
+}
+
+private const val GESTURE_OFF = 0.35f
+private const val GESTURE_FULL = 0.75f
+
+/**
+ * Langue tirée, de 0 à 1, d'après le score du réseau. Vu d'en dessous, il s'allume à tort **bouche fermée** : 12 à 16 % du temps
+ * sur un téléphone posé sous l'écran, presque toujours avec `jawOpen` sous 0,05 (24 décembre 2026). Il doit alors être vraiment
+ * sûr. Exiger une bouche ouverte perdrait trop de vraies langues : sous cet angle, MediaPipe croit la bouche fermée une fois sur
+ * deux, langue tirée comprise.
+ */
+internal fun learnedTongueOut(score: Float, jawOpen: Float, seenPitch: Float): Float {
+    val doubt = ramp(-seenPitch, 0f, 8f) * (1f - ramp(jawOpen, 0.03f, 0.09f))
+    return ramp(score, GESTURE_OFF + 0.45f * doubt, GESTURE_FULL + 0.23f * doubt)
+}

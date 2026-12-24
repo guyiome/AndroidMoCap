@@ -37,7 +37,7 @@
     <string name="cd_calibrate_anomaly_detected">Mise à zéro (dérive détectée)</string>
     <string name="settings_title">Réglages</string>
     <string name="cd_low_battery">Batterie faible</string>
-    <string name="cd_tongue_performance_warning">La détection de langue tirée sollicite l\'appareil -- toucher pour ouvrir le réglage</string>
+    <string name="cd_experimental_performance_warning">Une détection expérimentale sollicite l\'appareil -- toucher pour ouvrir le réglage</string>
 
     <!-- Permission caméra -->
     <string name="camera_permission_rationale">La caméra frontale est nécessaire pour la capture faciale.</string>
@@ -154,6 +154,10 @@
 
     <!-- Écran Fonctionnalités expérimentales -->
     <string name="experimental_features_title">Fonctionnalités expérimentales</string>
+    <string name="experimental_learned_expressions_title">Clins d\'œil, joues et langue</string>
+    <string name="experimental_learned_expressions_description">Désactivé par défaut, expérimental. Détecte mieux les clins d\'œil, les joues gonflées et la langue tirée, sans calibration.</string>
+    <string name="experimental_eye_smoothing">Lissage des yeux : %1$d sur %2$d</string>
+    <string name="experimental_eye_smoothing_description">Plus haut : plus doux, mais moins réactif.</string>
     <string name="experimental_tongue_detection_title">Détection langue tirée</string>
     <string name="experimental_tongue_detection_description">Désactivé par défaut, expérimental. Recalibre après avoir déplacé le téléphone.</string>
     <string name="experimental_tongue_not_calibrated">Pas calibrée : la langue n\'est pas détectée.</string>
@@ -199,7 +203,7 @@
     <string name="settings_no_connection_type_subtitle">Aucun type choisi</string>
     <string name="settings_display_subtitle">Overlay du mesh de tracking, mode miroir</string>
     <string name="settings_comfort_subtitle">Économie d\'énergie, batterie, langue</string>
-    <string name="settings_experimental_subtitle">Détection de la langue tirée</string>
+    <string name="settings_experimental_subtitle">Clins d\'œil, joues, langue</string>
     <string name="settings_advanced_subtitle">Diagnostics, journalisation</string>
 
     <!-- Erreurs (MainViewModel, non-@Composable, résolues via Context/Application) -->

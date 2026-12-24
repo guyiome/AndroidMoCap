@@ -43,17 +43,26 @@ l'avatar affiché côté PC qui sert de retour visuel.
   configuration manuelle requise. Repli automatique du délégué GPU vers CPU si l'initialisation GPU
   échoue.
 - Calcul de 52 blendshapes au format ARKit à partir de la caméra frontale (MediaPipe Face
-  Landmarker). Deux blendshapes (`tongueOut`, `cheekPuff`) ne sont pas restitués de façon fiable
-  par ce modèle -- limitation du modèle lui-même, pas un bug de l'app. `tongueOut` bénéficie d'une
-  détection expérimentale alternative (voir ci-dessous) ; `cheekPuff` reste sans mitigation.
-- **Détection expérimentale de la langue tirée** (`tongueOut`) -- cascade dédiée (porte d'ouverture
-  de bouche → classement de l'image de la bouche par un petit modèle appris lors d'une calibration
-  personnelle), activable dans "Fonctionnalités expérimentales" (§3.4). La calibration enregistre
-  trois poses : langue dehors, langue rentrée, puis bouche grande ouverte. Elle est à refaire dès
-  que le téléphone a bougé, sans quoi la langue risque de ne plus être détectée ; les calibrations
-  des versions précédentes sont ignorées. Une fois la calibration effectuée, la valeur est envoyée
-  aux protocoles réseau (§3.3), pas seulement affichée localement -- rangée en "Expérimental" du
-  fait d'un risque résiduel de faux positif isolé.
+  Landmarker). Deux blendshapes (`tongueOut`, `cheekPuff`) ne sont pas restitués de façon fiable par
+  ce modèle -- limitation du modèle lui-même, pas un bug de l'app. Deux détections expérimentales,
+  désactivées par défaut, y remédient (voir ci-dessous).
+- **Détection expérimentale des clins d'œil, des joues et de la langue** -- lit les yeux et le bas
+  du visage directement dans l'image de la caméra, sur le téléphone, sans calibration. Elle remplace
+  MediaPipe pour les clins d'œil et les clignements (tête tournée comprise), les joues gonflées
+  (`cheekPuff`) et la langue (`tongueOut`), et l'aide pour la moue, le sourire, la bouche de côté et
+  la lèvre inférieure rentrée. Activable dans "Fonctionnalités expérimentales" (§3.4), avec un
+  curseur de lissage des yeux à cinq crans. Rangée en "Expérimental" car elle n'a appris qu'un seul
+  visage pour l'instant. Point faible connu : un téléphone posé nettement sous le visage, où la
+  langue est moins vue et où un grand sourire peut fermer un œil.
+- **Détection expérimentale de la langue tirée** (`tongueOut`), plus ancienne, inutilisée quand la
+  précédente est active -- cascade dédiée (porte d'ouverture de bouche → classement de l'image de la
+  bouche par un petit modèle appris lors d'une calibration personnelle), activable dans
+  "Fonctionnalités expérimentales" (§3.4). La calibration enregistre trois poses : langue dehors,
+  langue rentrée, puis bouche grande ouverte. Elle est à refaire dès que le téléphone a bougé, sans
+  quoi la langue risque de ne plus être détectée ; les calibrations des versions précédentes sont
+  ignorées. Une fois la calibration effectuée, la valeur est envoyée aux protocoles réseau (§3.3),
+  pas seulement affichée localement -- rangée en "Expérimental" du fait d'un risque résiduel de faux
+  positif isolé.
 - Estimation de la direction du regard (par œil, pitch/yaw) reconstruite à partir des blendshapes
   directionnels (`eyeLookUp/Down/In/OutLeft/Right`), MediaPipe ne fournissant pas cette donnée
   nativement.
@@ -117,15 +126,16 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
   détection du visage, bouton connexion/déconnexion, bouton de calibrage (avec anneau de compte à
   rebours), accès aux réglages. Chaque icône pivote sur elle-même pour rester lisible quel que soit
   l'angle auquel le téléphone est tenu ou posé.
-- **Écran de réglages**, organisé en menu à 6 catégories (chacune son propre écran, retour vers
-  le menu par flèche standard ou bouton/geste retour système) : Affichage (overlay du mesh de
-  tracking, mode miroir), Blendshapes affichés (l'écran de sélection des blendshapes, voir
-  ci-dessous), Connexion (type + cible réseau, seul le sous-bloc du type choisi affiché), Confort
-  (mode économie d'énergie, seuil d'alerte batterie, langue de l'app), Fonctionnalités
-  expérimentales (interrupteur de détection de la langue tirée + accès à son écran de calibration
-  dédié, voir ci-dessus), Avancé (diagnostics -- palier actif, délégué GPU/CPU, visage détecté,
-  latence d'inférence, état de calibration -- et niveau de log / partage du fichier de logs,
-  fusionnés en une seule catégorie puisque les deux servent surtout au dépannage).
+- **Écran de réglages**, organisé en menu à 6 catégories (chacune son propre écran, retour vers le
+  menu par flèche standard ou bouton/geste retour système) : Affichage (overlay du mesh de tracking,
+  mode miroir), Blendshapes affichés (l'écran de sélection des blendshapes, voir ci-dessous),
+  Connexion (type + cible réseau, seul le sous-bloc du type choisi affiché), Confort (mode économie
+  d'énergie, seuil d'alerte batterie, langue de l'app), Fonctionnalités expérimentales (interrupteur
+  de détection des clins d'œil, des joues et de la langue + lissage des yeux ; quand elle est
+  désactivée, interrupteur de détection de la langue tirée + accès à son écran de calibration dédié,
+  voir ci-dessus), Avancé (diagnostics -- palier actif, délégué GPU/CPU, visage détecté, latence
+  d'inférence, état de calibration -- et niveau de log / partage du fichier de logs, fusionnés en
+  une seule catégorie puisque les deux servent surtout au dépannage).
 - **Mode miroir** (catégorie Affichage, activé par défaut) : mirrore ensemble l'orientation de tête,
   le regard et tous les blendshapes gauche/droite, cohérent avec l'aperçu caméra toujours mirroré --
   tourner la tête à droite fait tourner l'avatar vers la droite de l'écran, comme se regarder dans
@@ -133,12 +143,14 @@ Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local 
   l'avatar vers sa propre droite).
 - **Écran de sélection des blendshapes affichés** : catalogue complet des 52 blendshapes ARKit,
   groupés par catégorie (sourcils, yeux, joues, nez, mâchoire, bouche, langue), avec recherche, plus
-  un bouton "Tout désélectionner". Affiche la valeur en direct de chaque blendshape coché sur l'écran
-  principal. Icône d'avertissement discrète à côté des blendshapes connus pour être mal restitués par
-  MediaPipe (`jawForward`, `jawLeft`, `jawRight`, `mouthDimpleLeft/Right`, `cheekPuff`, `tongueOut`)
-  -- informatif, n'empêche pas la sélection. Non conservée d'une session à l'autre par défaut, mais
-  persistance activable dans ce même écran. Chaque blendshape a aussi un curseur de poids (×0,5 à
-  ×2, toujours mémorisé), appliqué à la valeur affichée et envoyée, qu'il soit coché ou non ; un bouton "Réinitialiser" les remet tous à ×1.
+  un bouton "Tout désélectionner". Affiche la valeur en direct de chaque blendshape coché sur
+  l'écran principal. Icône d'avertissement discrète à côté des blendshapes connus pour être mal
+  restitués par MediaPipe (`jawForward`, `jawLeft`, `jawRight`, `mouthDimpleLeft/Right`,
+  `cheekPuff`, `tongueOut`) -- informatif, n'empêche pas la sélection ; les deux derniers la perdent
+  quand la détection expérimentale des clins d'œil, des joues et de la langue est active. Non
+  conservée d'une session à l'autre par défaut, mais persistance activable dans ce même écran.
+  Chaque blendshape a aussi un curseur de poids (×0,5 à ×2, toujours mémorisé), appliqué à la valeur
+  affichée et envoyée, qu'il soit coché ou non ; un bouton "Réinitialiser" les remet tous à ×1.
 - **Navigation** : chaque écran superposé (réglages et ses 6 catégories, sélection des blendshapes)
   se ferme via une flèche retour standard, le bouton retour matériel, ou le geste de balayage
   système (predictive back, Android 13+) -- les trois déclenchent la même action.

@@ -137,8 +137,8 @@ Function-by-function detail, with explicit reasons for what's deliberately not c
 
 Main items still open:
 
-- Experimental puffed-cheek detection (`cheekPuff`) -- same family as the already-implemented
-  tongue-out detection, still at the design stage.
+- Experimental winks, cheeks and tongue detection: confirm it on more faces before turning it on by
+  default (it has learned from a single one so far).
 - Settings screens' adaptation to system orientation on large screens (tablet).
 - Adjustable smoothing on top of the existing per-blendshape weight adjustment.
 

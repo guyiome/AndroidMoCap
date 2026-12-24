@@ -240,6 +240,7 @@ class FaceLandmarkerHelper(
                 // de PreviewView plutôt qu'un étirement naïf.
                 imageWidthPx = input.width,
                 imageHeightPx = input.height,
+                seenAngles = seenAngles(landmarks, { landmarksOptional[0][it].z() }, input.width, input.height),
             )
         )
     }
