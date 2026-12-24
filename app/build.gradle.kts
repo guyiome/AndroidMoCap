@@ -25,8 +25,11 @@ val hasReleaseSigningEnv = !releaseKeystorePath.isNullOrBlank() &&
 
 android {
     namespace = "com.guyiome.androidmocap"
-    // 37 requis par les dernières versions d'androidx.core / lifecycle (AAR metadata check).
-    compileSdk = 37
+    // 37.1 au moins, requis par Compose 1.13 (AAR metadata check). Ne change que les API visibles à la compilation, pas le
+    // comportement de l'app, qui dépend de targetSdk.
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.guyiome.androidmocap"

@@ -20,7 +20,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,7 +96,7 @@ fun ComfortSettingsScreen(
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Slider(
+                ValueSlider(
                     value = uiState.powerSaveDelaySeconds.toFloat(),
                     onValueChange = { onSetPowerSaveDelay(it.toInt()) },
                     valueRange = 5f..120f,
@@ -111,7 +110,7 @@ fun ComfortSettingsScreen(
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Slider(
+            ValueSlider(
                 value = uiState.lowBatteryThresholdPercent.toFloat(),
                 onValueChange = { onSetLowBatteryThreshold(it.toInt()) },
                 valueRange = 5f..50f,
