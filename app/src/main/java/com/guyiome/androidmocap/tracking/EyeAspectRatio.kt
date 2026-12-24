@@ -1,7 +1,5 @@
 package com.guyiome.androidmocap.tracking
 
-import kotlin.math.sqrt
-
 /**
  * Eye Aspect Ratio (EAR) -- Soukupová & Čech, 2016, "Real-Time Eye Blink Detection Using Facial
  * Landmarks". Mesure géométrique pure (position des paupières), indépendante de la texture de
@@ -29,12 +27,6 @@ internal fun eyeAspectRatio(
     val verticalNear = distance(upperNear, lowerNear)
     val verticalFar = distance(upperFar, lowerFar)
     return (verticalNear + verticalFar) / (2f * horizontal)
-}
-
-private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {
-    val dx = a.first - b.first
-    val dy = a.second - b.second
-    return sqrt(dx * dx + dy * dy)
 }
 
 /**

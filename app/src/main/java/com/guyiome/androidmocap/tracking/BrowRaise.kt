@@ -1,7 +1,5 @@
 package com.guyiome.androidmocap.tracking
 
-import kotlin.math.sqrt
-
 /**
  * Mesure géométrique pure de la hauteur du sourcil, même principe que l'Eye Aspect Ratio
  * (`EyeAspectRatio.kt`) appliqué cette fois aux sourcils -- discussion du 9 août 2026,
@@ -29,15 +27,6 @@ internal fun browRaiseRatio(
     val eyeCenter = midpoint(eyeCornerNear, eyeCornerFar)
     return (distance(inner, eyeCenter) + distance(outer, eyeCenter)) / (2f * eyeWidth)
 }
-
-private fun distance(a: Pair<Float, Float>, b: Pair<Float, Float>): Float {
-    val dx = a.first - b.first
-    val dy = a.second - b.second
-    return sqrt(dx * dx + dy * dy)
-}
-
-private fun midpoint(a: Pair<Float, Float>, b: Pair<Float, Float>): Pair<Float, Float> =
-    (a.first + b.first) / 2f to (a.second + b.second) / 2f
 
 /**
  * Indices dans le mesh 478 points de MediaPipe Face Landmarker -- **hypothèse, PAS encore confirmée

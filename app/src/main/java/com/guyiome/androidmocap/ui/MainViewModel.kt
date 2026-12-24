@@ -69,7 +69,7 @@ import com.guyiome.androidmocap.tracking.isPreparation
 import com.guyiome.androidmocap.tracking.score
 import com.guyiome.androidmocap.tracking.mouthCrop
 import com.guyiome.androidmocap.tracking.mouthOpennessRatio
-import com.guyiome.androidmocap.tracking.renderMouthBitmap
+import com.guyiome.androidmocap.tracking.renderFaceCrop
 import com.guyiome.androidmocap.tracking.TongueCalibrationOutcome
 import com.guyiome.androidmocap.tracking.TongueCalibrationPhase
 import com.guyiome.androidmocap.tracking.TongueCalibrationRecordingState
@@ -1386,7 +1386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Image de la bouche, découpée et redressée ([mouthCrop]/[renderMouthBitmap]), commune aux étages 2
+     * Image de la bouche, découpée et redressée ([mouthCrop]/[renderFaceCrop]), commune aux étages 2
      * et 3 de la cascade langue tirée. `null` si le recadrage est impossible (landmarks insuffisants,
      * visage trop loin ou bouche hors champ) ou si le bitmap du frame correspondant n'est plus
      * disponible. Glue Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
@@ -1401,7 +1401,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Bitmap? {
         val crop = mouthCrop(landmarks, imageWidthPx, imageHeightPx) ?: return null
         val bitmap = cameraController?.peekPooledBitmap(frameTimeMs) ?: return null
-        return renderMouthBitmap(bitmap, crop, sizePx)
+        return renderFaceCrop(bitmap, crop, sizePx)
     }
 
     /** Étage 2 : fraction de pixels "couleur langue" ([tonguePixelRatio]) dans l'image de la bouche. */
