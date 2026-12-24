@@ -30,8 +30,8 @@ Stack : Kotlin, AGP 9.x, Jetpack Compose, CameraX, MediaPipe Tasks Vision (Face 
 (protocole VMC), nv-websocket-client + kotlinx.serialization (API Plugin VTube Studio), AndroidX
 DataStore (Preferences).
 
-`minSdk = 30` (Android 11), `compileSdk = targetSdk = 37` (imposé par les dépendances AndroidX
-récentes).
+`minSdk = 30` (Android 11), `targetSdk = 37`, `compileSdk = 37.2` (Compose 1.13 exige au moins
+37.1).
 
 ## 2. Pipeline de capture
 
