@@ -16,7 +16,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Envoie les blendshapes en protocole VMC (OSC over UDP) : `/VMC/Ext/Blend/Val` par blendshape
@@ -58,10 +57,10 @@ class VmcOscSender(
     private val host: InetAddress,
     private val port: Int = DEFAULT_PORT,
     /**
-     * Appelé au plus une fois (voir [connectionLost]), depuis [sendExecutor] (pas le thread
-     * appelant), si un envoi révèle que plus personne n'écoute côté cible -- voir [send].
+     * Appelé depuis [sendExecutor] (pas le thread appelant) avec `false` quand plus personne n'écoute côté
+     * cible, puis `true` quand elle est revenue. Entre les deux, cette instance retente toute seule.
      */
-    private val onConnectionLost: () -> Unit = {},
+    onListeningChanged: (Boolean) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "VmcOscSender"
@@ -121,6 +120,8 @@ class VmcOscSender(
         internal fun newSendExecutor(): ExecutorService = ThreadPoolExecutor(
             1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue(), ThreadPoolExecutor.DiscardPolicy(),
         )
+
+        private fun nowMs() = System.nanoTime() / 1_000_000
     }
 
     private val sendExecutor: ExecutorService = newSendExecutor()
@@ -128,37 +129,29 @@ class VmcOscSender(
     // depuis sendExecutor (thread unique), donc sans besoin de synchronisation.
     private val serializerBuilder = OSCSerializerAndParserBuilder()
     private val sendBuffer = ByteBuffer.allocate(SEND_BUFFER_SIZE)
-    // Lu/écrit depuis 3 threads (celui qui appelle connect(), sendExecutor, la sonde de vivacité
-    // démarrée par connect()) -- @Volatile nécessaire pour la visibilité inter-thread, même
-    // raisonnement que targetAddress/sendSocket dans IFacialMocapSender.
+    // Écrit par le constructeur puis par sendExecutor seulement, lu aussi par isConnected -- @Volatile
+    // nécessaire pour la visibilité inter-thread.
     @Volatile private var socket: DatagramSocket? = null
 
-    // Vrai après le premier PortUnreachableException détecté (voir send()) -- garde onConnectionLost
-    // à un seul appel (pas un par frame en échec) et évite de retenter des envois voués à échouer.
-    // Toujours false pour la durée de vie de cette instance une fois passé à true : connect() est
-    // privée, appelée une seule fois depuis init{}, il n'existe pas de chemin de reconnexion sur le
-    // même objet -- une reconnexion (MainViewModel.connectVmcTarget()) construit une toute nouvelle
-    // instance de VmcOscSender (avec son propre connectionLost frais à false) plutôt que d'appeler
-    // connect() à nouveau ici (revue de code, 13 août 2026 : commentaire précédent suggérait à tort
-    // l'inverse).
-    private val connectionLost = AtomicBoolean(false)
+    // Accès toujours depuis sendExecutor, comme le reste de l'envoi.
+    private val watch = UdpTargetWatch(onListeningChanged)
+    private val failures = UdpSendFailures()
 
     /**
-     * Reflète si le socket UDP local a bien pu être ouvert (voir [connect]) -- à vérifier par
+     * Reflète si le socket UDP local a bien pu être ouvert (voir [openSocket]) -- à vérifier par
      * l'appelant juste après construction plutôt que de supposer la connexion établie : le
-     * constructeur ne propage jamais d'exception (voir [connect]), un échec silencieux passerait
+     * constructeur ne propage jamais d'exception (voir [openSocket]), un échec silencieux passerait
      * sinon inaperçu. Relecture globale du 7 août 2026 : jusqu'ici `MainViewModel`
      * affichait "connecté" inconditionnellement après construction, y compris en cas d'échec.
      *
-     * Ne couvre que l'ouverture locale, pas la joignabilité de la cible -- voir [onConnectionLost]
-     * pour la détection de perte de connexion en cours de route (revue de code, 13 août 2026 :
-     * l'icône restait "connecté" indéfiniment si l'app réceptrice (Blender/Unity) se fermait).
+     * Ne couvre que l'ouverture locale, pas la joignabilité de la cible, signalée par
+     * `onListeningChanged`.
      */
     val isConnected: Boolean
         get() = socket != null
 
     init {
-        connect()
+        socket = openSocket(retry = false)
     }
 
     /**
@@ -190,59 +183,66 @@ class VmcOscSender(
      * de [startUdpLivenessProbe] pour l'histoire complète -- `connect()` réussi et données bien
      * reçues côté PC n'empêchaient pas [PortUnreachableException] de ne **jamais** remonter dans
      * `send()` une fois le récepteur fermé, sur ce device. Sonde dédiée démarrée ici en complément.
+     *
+     * [retry] : nouvel essai, toutes les 3 s tant que ça ne marche pas -- pas la peine d'en remplir le journal.
      */
-    private fun connect() {
+    private fun openSocket(retry: Boolean): DatagramSocket? {
         val newSocket = try {
             DatagramSocket()
         } catch (e: Exception) {
             AppLog.w(TAG, "Impossible d'ouvrir le socket UDP local pour la cible VMC $host:$port", e)
-            socket = null
-            return
+            return null
         }
         try {
             newSocket.connect(host, port)
-            startUdpLivenessProbe(newSocket, "VmcLivenessProbe", TAG) { onSocketUnreachable(newSocket) }
+            startUdpLivenessProbe(newSocket, "VmcLivenessProbe", TAG) {
+                sendExecutor.execute { onSocketUnreachable(newSocket) }
+            }
         } catch (e: Exception) {
-            AppLog.w(
-                TAG,
-                "Connexion socket UDP échouée pour la cible VMC $host:$port, poursuite en mode non " +
-                    "connecté (pas de détection de déconnexion pour cette session)",
-                e,
-            )
+            val message = "Connexion socket UDP échouée pour la cible VMC $host:$port, poursuite en mode non " +
+                "connecté (pas de détection de déconnexion pour cette session)"
+            if (retry) AppLog.d(TAG, message) else AppLog.w(TAG, message, e)
         }
-        socket = newSocket
+        return newSocket
     }
 
     /**
      * Point d'entrée unique pour signaler une cible devenue injoignable, que ce soit détecté par
-     * [send] (le chemin d'origine, insuffisant seul -- voir le kdoc de [connect]) ou par la sonde
-     * dédiée ([startUdpLivenessProbe]). Vérifie l'identité de [source] : si l'utilisateur s'est
-     * reconnecté entretemps ([socket] a changé), cet appel appartient à une connexion déjà
-     * abandonnée, à ignorer.
+     * [send] (le chemin d'origine, insuffisant seul -- voir le kdoc de [openSocket]) ou par la sonde
+     * dédiée ([startUdpLivenessProbe]). Vérifie l'identité de [source] : si le socket a été rouvert
+     * entretemps, cet appel parle d'un socket déjà abandonné, à ignorer. Toujours sur [sendExecutor].
      */
     private fun onSocketUnreachable(source: DatagramSocket) {
         if (socket !== source) return
-        if (connectionLost.compareAndSet(false, true)) {
-            AppLog.i(TAG, "Cible VMC $host:$port injoignable (ICMP port injoignable) -- déconnexion détectée")
-            onConnectionLost()
-        }
+        source.close()
+        socket = null
+        watch.onRefused(nowMs())
+        AppLog.d(TAG, "Cible VMC $host:$port injoignable")
     }
 
+    /**
+     * Envoie une image. Cible perdue : les images sont sautées, et un socket neuf est rouvert toutes les 3 s
+     * jusqu'à ce que quelqu'un écoute de nouveau (Blender ou Unity relancé). Sans visage, rien n'est retenté :
+     * il n'y a rien à envoyer.
+     */
     fun send(result: FaceTrackingResult) {
-        if (connectionLost.get()) return
         if (!result.faceDetected || result.blendshapes.isEmpty()) return
         sendExecutor.execute {
+            if (socket == null && watch.shouldRetry(nowMs())) socket = openSocket(retry = true)
             val out = socket ?: return@execute
             try {
                 val bytes = serializeToBytes(buildBundle(result), serializerBuilder, sendBuffer)
-                // Le socket n'est connecté à host/port que si connect() a réussi (voir son kdoc) --
+                // Le socket n'est connecté à host/port que si openSocket() y est arrivé (voir son kdoc) --
                 // sinon repli sur l'adresse explicite par paquet, comme avant ce correctif.
                 val packet = if (out.isConnected) DatagramPacket(bytes, bytes.size) else DatagramPacket(bytes, bytes.size, host, port)
                 out.send(packet)
+                failures.onSent()
+                watch.onSent(nowMs())
             } catch (e: PortUnreachableException) {
                 onSocketUnreachable(out)
             } catch (e: Exception) {
                 // Réseau momentanément indisponible : on laisse tomber cette frame plutôt que de bloquer.
+                if (failures.onFailed(nowMs())) onSocketUnreachable(out)
             }
         }
     }

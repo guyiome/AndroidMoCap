@@ -75,14 +75,11 @@ class CameraController(
     private var cameraProvider: ProcessCameraProvider? = null
     private var previewView: PreviewView? = null
 
-    // "ImageAnalysis" (dont MediaPipe a besoin) reste lié en permanence dès le démarrage -- on ne
-    // le touche plus jamais lors des bascules du mode économie d'énergie. Une implémentation
-    // précédente faisait un unbindAll() + rebind complet à chaque bascule Preview on/off : ça
-    // interrompait brièvement TOUT le flux caméra (analyse comprise) le temps de la
-    // reconfiguration matérielle, ce qui figeait l'avatar pendant la transition. Seul l'usage
-    // "Preview" (l'aperçu affiché à l'écran, le plus coûteux en énergie/chaleur) est désormais
-    // ajouté/retiré individuellement via bindPreview()/unbindPreview(), sans jamais toucher à
-    // "ImageAnalysis".
+    // "ImageAnalysis" (dont MediaPipe a besoin) et "Preview" (l'aperçu affiché à l'écran, le plus
+    // coûteux en énergie/chaleur) restent liés tous les deux. En mode économie d'énergie, l'aperçu
+    // perd seulement sa surface, voir setPreviewEnabled(). ⚠️ Ne pas revenir à bind/unbind : même
+    // appliqués au seul "Preview", ils font refaire toute la session de la caméra, analyse comprise,
+    // et l'avatar se fige 0,2 à 0,35 s (mesuré le 23 décembre 2026 sur deux téléphones).
     private var imageAnalysis: ImageAnalysis? = null
     private var previewUseCase: Preview? = null
     private var previewEnabled: Boolean = true
@@ -134,14 +131,19 @@ class CameraController(
     }
 
     /**
-     * Active/désactive l'usage caméra "Preview" à chaud, sans jamais toucher à "ImageAnalysis"
-     * (voir commentaire sur les champs ci-dessus) -- le tracking ne connaît donc aucune coupure
-     * ni gel pendant la transition.
+     * Allume ou éteint l'aperçu à chaud. Éteint, il n'a plus de surface : la caméra cesse de le produire
+     * sans refaire sa session, et l'avatar ne se fige pas. La rendre en refait une partie : 0,15 s sans
+     * image à la sortie du mode économie d'énergie.
      */
     fun setPreviewEnabled(enabled: Boolean) {
         if (previewEnabled == enabled) return
         previewEnabled = enabled
-        if (enabled) bindPreview() else unbindPreview()
+        val useCase = previewUseCase
+        if (useCase == null) {
+            if (enabled) bindPreview()
+        } else {
+            useCase.surfaceProvider = if (enabled) previewView?.surfaceProvider else null
+        }
     }
 
     private fun bindImageAnalysis() {
@@ -211,13 +213,6 @@ class CameraController(
             AppLog.e(TAG, "Échec de bind CameraX (aperçu)", e)
             onError(context.getString(R.string.error_camera_preview_bind_failed, e.message ?: ""))
         }
-    }
-
-    private fun unbindPreview() {
-        val provider = cameraProvider ?: return
-        val useCase = previewUseCase ?: return
-        provider.unbind(useCase)
-        previewUseCase = null
     }
 
     private fun processFrame(imageProxy: ImageProxy) {

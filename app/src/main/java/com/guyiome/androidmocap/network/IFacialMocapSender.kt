@@ -60,9 +60,19 @@ class IFacialMocapSender(
             append("=head#$pitch,$yaw,$roll,0,0,0|rightEye#$rightPitch,$rightYaw,0|leftEye#$leftPitch,$leftYaw,0|")
         }
 
-        /** MediaPipe utilise le suffixe "Left"/"Right" (ex. eyeBlinkLeft), iFacialMocap utilise "_L"/"_R". */
+        /**
+         * Ici, gauche et droite sont le sens du mouvement, pas un côté du visage : iFacialMocap garde le nom
+         * entier, et VBridger lit la bouche de côté sous ces noms-là (voir `VBridgerFormulas`, MouthX).
+         */
+        private val DIRECTION_NAMES = setOf("mouthLeft", "mouthRight", "jawLeft", "jawRight")
+
+        /**
+         * MediaPipe utilise le suffixe "Left"/"Right" (ex. eyeBlinkLeft), iFacialMocap utilise "_L"/"_R", sauf
+         * pour [DIRECTION_NAMES].
+         */
         internal fun toIFacialMocapName(mediaPipeName: String): String? = when {
             mediaPipeName == "_neutral" -> null
+            mediaPipeName in DIRECTION_NAMES -> mediaPipeName
             mediaPipeName.endsWith("Left") -> mediaPipeName.removeSuffix("Left") + "_L"
             mediaPipeName.endsWith("Right") -> mediaPipeName.removeSuffix("Right") + "_R"
             else -> mediaPipeName
@@ -71,6 +81,9 @@ class IFacialMocapSender(
 
     private val running = AtomicBoolean(false)
     private val sendExecutor = Executors.newSingleThreadExecutor()
+
+    // Accès toujours depuis sendExecutor.
+    private val failures = UdpSendFailures()
     private var socket: DatagramSocket? = null
 
     // La spec iFacialMocap précise que la réponse va toujours sur le port fixe 49983 du PC,
@@ -109,8 +122,11 @@ class IFacialMocapSender(
      * de [startUdpLivenessProbe] (même mécanisme que `VmcOscSender`, découvert dessus en premier) --
      * `connect()` réussi n'empêchait pas [PortUnreachableException] de ne jamais remonter dans
      * `send()` une fois le récepteur fermé, sur ce device. Sonde dédiée démarrée ici en complément.
+     *
+     * [retry] : voir [reopenSendSocket], une fois par seconde tant que le réseau manque -- pas la peine d'en
+     * remplir le journal.
      */
-    private fun openSendSocket(address: InetAddress): DatagramSocket? {
+    private fun openSendSocket(address: InetAddress, retry: Boolean = false): DatagramSocket? {
         val newSocket = try {
             DatagramSocket()
         } catch (e: Exception) {
@@ -121,12 +137,9 @@ class IFacialMocapSender(
             newSocket.connect(address, PORT)
             startUdpLivenessProbe(newSocket, "IFacialMocapLivenessProbe", TAG) { onSendSocketUnreachable(newSocket) }
         } catch (e: Exception) {
-            AppLog.w(
-                TAG,
-                "Connexion socket UDP échouée vers $address:$PORT, poursuite en mode non connecté " +
-                    "(pas de détection de déconnexion pour cette session)",
-                e,
-            )
+            val message = "Connexion socket UDP échouée vers $address:$PORT, poursuite en mode non connecté " +
+                "(pas de détection de déconnexion pour cette session)"
+            if (retry) AppLog.d(TAG, message) else AppLog.w(TAG, message, e)
         }
         return newSocket
     }
@@ -149,6 +162,16 @@ class IFacialMocapSender(
             onStatusChanged(null)
         }
         source.close()
+    }
+
+    /**
+     * Remplace [source], dont les envois échouent, par un socket neuf vers la même cible (voir [UdpSendFailures]).
+     * Sans ça, une coupure de Wi-Fi arrêtait l'envoi jusqu'à ce que le PC se reconnecte de lui-même. Rien à
+     * faire si un handshake ou un arrêt est passé entretemps.
+     */
+    private fun reopenSendSocket(source: DatagramSocket, address: InetAddress) {
+        val fresh = openSendSocket(address, retry = true) ?: return
+        if (sendSocket.compareAndSet(source, fresh)) source.close() else fresh.close()
     }
 
     /** Démarre l'écoute du handshake sur le port 49983. Idempotent. */
@@ -230,10 +253,12 @@ class IFacialMocapSender(
                 // kdoc) -- sinon repli sur l'adresse explicite par paquet, comme avant ce correctif.
                 val packet = if (out.isConnected) DatagramPacket(bytes, bytes.size) else DatagramPacket(bytes, bytes.size, address, PORT)
                 out.send(packet)
+                failures.onSent()
             } catch (e: PortUnreachableException) {
                 onSendSocketUnreachable(out)
             } catch (e: Exception) {
                 // Cible momentanément injoignable : on laisse tomber cette frame plutôt que de bloquer.
+                if (failures.onFailed(System.nanoTime() / 1_000_000)) reopenSendSocket(out, address)
             }
         }
     }

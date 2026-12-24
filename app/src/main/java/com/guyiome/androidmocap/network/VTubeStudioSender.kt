@@ -38,9 +38,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * [IFacialMocapSender.onStatusChanged], déjà utilisé par `MainViewModel` en toute sécurité
  * (`MutableStateFlow.update` est thread-safe).
  *
- * Cycle de vie d'une instance : une connexion. `MainViewModel` en reconstruit une nouvelle à chaque
- * clic "Connecter" (même patron que [VmcOscSender]) plutôt que de réutiliser/reconnecter une
- * instance existante -- pas de reconnexion automatique en boucle à ce stade (v1).
+ * Cycle de vie d'une instance : de « Connecter » à [close]. Une connexion perdue après avoir marché est
+ * retentée toutes les [RETRY_DELAY_MS], sans fin : VTube Studio redémarré, Wi-Fi coupé, PC en veille. Une
+ * première connexion qui échoue ne l'est pas : mauvaise adresse ou VTube Studio éteint, autant le dire.
+ * Pas de minuterie : c'est [send], appelée à chaque image, qui déclenche les essais. App en arrière-plan,
+ * la caméra s'arrête, et eux avec.
  *
  * Les noms de paramètres à créer côté VTube Studio viennent de [VBridgerFormulas.activeFormulas]
  * -- une liste statique, plus dérivée de la première frame reçue après authentification
@@ -59,6 +61,13 @@ class VTubeStudioSender(
 
         /** Port par défaut du serveur WebSocket de l'API Plugin VTube Studio (configurable côté VTS). */
         const val DEFAULT_PORT = 8001
+
+        private const val RETRY_DELAY_MS = 3_000L
+
+        /** PC éteint ou mauvaise adresse : sans cette limite, Android attend plus de deux minutes. */
+        private const val CONNECTION_TIMEOUT_MS = 5_000
+
+        private fun nowMs() = System.nanoTime() / 1_000_000
     }
 
     // PAS de pingInterval/setPingInterval : testé sur device le 8 août 2026, le serveur VTube
@@ -69,8 +78,16 @@ class VTubeStudioSender(
     // l'attente du popup d'autorisation), la piste à explorer est un keep-alive applicatif (ex.
     // renvoyer un message léger de l'API VTube Studio elle-même) plutôt que le ping/pong du
     // protocole WebSocket, que ce serveur ignore.
-    private val factory = WebSocketFactory()
-    private var webSocket: WebSocket? = null
+    private val factory = WebSocketFactory().setConnectionTimeout(CONNECTION_TIMEOUT_MS)
+
+    // Ouvrir, perdre et fermer une connexion arrive depuis plusieurs fils (UI, analyse, WebSocket) : une
+    // seule de ces opérations à la fois, sinon close() pourrait laisser derrière lui une connexion à peine
+    // rouverte.
+    private val lock = Any()
+
+    // Connexion en cours. Les rappels tardifs d'une connexion abandonnée se reconnaissent à ce qu'ils
+    // parlent d'un autre socket, voir isCurrent().
+    @Volatile private var webSocket: WebSocket? = null
 
     @Volatile private var authToken: String? = storedAuthToken
 
@@ -80,9 +97,15 @@ class VTubeStudioSender(
             onStateChanged(value)
         }
 
+    /** Vrai dès que les paramètres ont été créés une fois : à partir de là, une connexion perdue se retente. */
+    @Volatile private var hasBeenReady = false
+    @Volatile private var lostAtMs = 0L
+    @Volatile private var pendingInjections = PendingInjections()
+
     // Évite de relancer la création de paramètres à chaque frame pendant qu'on attend les réponses.
     private val parametersRequested = AtomicBoolean(false)
     private val pendingParameterCreationResponses = AtomicInteger(0)
+    private val rejectionLogged = AtomicBoolean(false)
     private val requestCounter = AtomicInteger(0)
 
     // Jeton stocké refusé par VTube Studio (ex. révoqué depuis son panneau "Plugin config/
@@ -108,19 +131,55 @@ class VTubeStudioSender(
 
     private fun nextRequestId(prefix: String): String = "$prefix-${requestCounter.incrementAndGet()}"
 
-    private fun connect() {
-        connectionState = nextVTubeStudioConnectionState(connectionState, VTubeStudioConnectionEvent.Connect)
+    private fun connect(): Unit = synchronized(lock) {
+        if (closed) return@synchronized
+        applyEvent(VTubeStudioConnectionEvent.Connect)
+        parametersRequested.set(false)
+        retriedAfterInvalidToken.set(false)
+        rejectionLogged.set(false)
+        pendingInjections = PendingInjections()
         val url = "ws://${host.hostAddress}:$port"
         AppLog.d(TAG, "Connexion vers $url")
         try {
-            webSocket = factory.createSocket(url).apply {
-                addListener(Listener())
-                connectAsynchronously()
-            }
+            // Le champ avant la connexion : dès qu'elle est lancée, les rappels peuvent arriver.
+            val socket = factory.createSocket(url).addListener(Listener())
+            webSocket = socket
+            socket.connectAsynchronously()
         } catch (e: Exception) {
             AppLog.w(TAG, "Impossible de préparer la connexion WebSocket vers $url", e)
-            applyEvent(VTubeStudioConnectionEvent.SocketFailed(e.message ?: "Connexion impossible"))
+            onSocketLost(webSocket, VTubeStudioConnectionEvent.SocketFailed(e.message ?: "Connexion impossible"))
         }
+    }
+
+    /** Un nouvel essai raté toutes les 3 s remplirait le journal pour rien : la perte, elle, y est déjà. */
+    private fun logFailure(message: String, cause: Exception) {
+        if (hasBeenReady && connectionState != VTubeStudioConnectionState.ParametersRegistered) {
+            AppLog.d(TAG, "$message : ${cause.message}")
+        } else {
+            AppLog.w(TAG, message, cause)
+        }
+    }
+
+    /** Faux pour les rappels d'une connexion fermée ou déjà remplacée. */
+    private fun isCurrent(socket: WebSocket?): Boolean = !closed && socket === webSocket
+
+    /**
+     * La connexion [socket] s'est arrêtée sans que l'app l'ait demandé. [ifNeverReady] : la suite à donner si
+     * elle n'avait jamais marché. Une seule fois par connexion, même si la bibliothèque le signale deux fois.
+     */
+    private fun onSocketLost(socket: WebSocket?, ifNeverReady: VTubeStudioConnectionEvent): Unit = synchronized(lock) {
+        if (!isCurrent(socket)) return@synchronized
+        webSocket = null
+        socket?.disconnect()
+        if (!hasBeenReady) {
+            applyEvent(ifNeverReady)
+            return@synchronized
+        }
+        if (connectionState == VTubeStudioConnectionState.ParametersRegistered) {
+            AppLog.i(TAG, "Connexion VTube Studio perdue ($ifNeverReady), nouvel essai toutes les 3 s")
+        }
+        lostAtMs = nowMs()
+        applyEvent(VTubeStudioConnectionEvent.ConnectionLost)
     }
 
     /**
@@ -159,6 +218,7 @@ class VTubeStudioSender(
      * paramètre-là restera simplement inerte le temps de rétablir la connexion.
      */
     fun send(result: FaceTrackingResult, useVBridgerTranslation: Boolean = false) {
+        if (connectionState == VTubeStudioConnectionState.Reconnecting && nowMs() - lostAtMs >= RETRY_DELAY_MS) connect()
         val socket = webSocket ?: return
         when (connectionState) {
             VTubeStudioConnectionState.Authenticated -> {
@@ -176,6 +236,11 @@ class VTubeStudioSender(
                 // envoi en régime établi, contrairement à la phase de connexion (ouverture, auth,
                 // création des paramètres) qui ne survient qu'une fois et vaut la peine d'être tracée.
                 if (!result.faceDetected || result.blendshapes.isEmpty()) return
+                if (pendingInjections.isStalled(nowMs())) {
+                    onSocketLost(socket, VTubeStudioConnectionEvent.SocketFailed("Plus aucune réponse"))
+                    return
+                }
+                if (!pendingInjections.tryAdd(nowMs())) return
                 val values = VBridgerFormulas.evaluate(VBridgerFormulas.activeFormulas(useVBridgerTranslation), result)
                 socket.sendText(buildInjectParameterDataRequestJson(nextRequestId("inject"), values))
             }
@@ -183,14 +248,14 @@ class VTubeStudioSender(
         }
     }
 
-    fun close() {
+    fun close(): Unit = synchronized(lock) {
         closed = true
         applyEvent(VTubeStudioConnectionEvent.Disconnect)
         webSocket?.disconnect()
         webSocket = null
     }
 
-    private fun applyEvent(event: VTubeStudioConnectionEvent) {
+    private fun applyEvent(event: VTubeStudioConnectionEvent): Unit = synchronized(lock) {
         val previous = connectionState
         connectionState = nextVTubeStudioConnectionState(connectionState, event)
         AppLog.d(TAG, "État : $previous --($event)--> $connectionState")
@@ -199,13 +264,14 @@ class VTubeStudioSender(
     /** Décompte une réponse de création de paramètre, succès ou échec confondus -- voir l'appel côté "APIError". */
     private fun countDownParameterCreation() {
         if (pendingParameterCreationResponses.decrementAndGet() <= 0) {
+            hasBeenReady = true
             applyEvent(VTubeStudioConnectionEvent.ParametersReady)
         }
     }
 
     private inner class Listener : WebSocketAdapter() {
         override fun onConnected(webSocket: WebSocket, headers: Map<String, List<String>>) {
-            if (closed) return
+            if (!isCurrent(webSocket)) return
             val token = authToken
             usedStoredToken = token != null
             AppLog.d(TAG, "Socket ouvert, jeton stocké = $usedStoredToken")
@@ -219,7 +285,7 @@ class VTubeStudioSender(
         }
 
         override fun onTextMessage(webSocket: WebSocket, text: String) {
-            if (closed) return
+            if (!isCurrent(webSocket)) return
             AppLog.d(TAG, "Message reçu : $text")
             val envelope = try {
                 parseEnvelope(text)
@@ -254,6 +320,7 @@ class VTubeStudioSender(
                     }
                 }
                 "ParameterCreationResponse" -> countDownParameterCreation()
+                "InjectParameterDataResponse" -> pendingInjections.onAnswer(nowMs())
                 "APIError" -> {
                     val reason = parseApiError(envelope)?.message ?: "Erreur VTube Studio inconnue"
                     when (connectionState) {
@@ -272,11 +339,16 @@ class VTubeStudioSender(
                             AppLog.w(TAG, "Création de paramètre refusée, ignorée : $reason")
                             countDownParameterCreation()
                         }
+                        // Image refusée : c'est une réponse comme une autre, VTube Studio l'a bien lue.
+                        VTubeStudioConnectionState.ParametersRegistered -> {
+                            pendingInjections.onAnswer(nowMs())
+                            if (!rejectionLogged.getAndSet(true)) AppLog.w(TAG, "Image refusée par VTube Studio (signalé une fois) : $reason")
+                        }
                         else ->
                             AppLog.w(TAG, "Erreur VTube Studio ($reason) reçue hors séquence, état courant $connectionState")
                     }
                 }
-                else -> Unit // InjectParameterDataResponse et autres accusés de réception : rien à faire.
+                else -> Unit
             }
         }
 
@@ -286,21 +358,20 @@ class VTubeStudioSender(
             clientCloseFrame: WebSocketFrame?,
             closedByServer: Boolean,
         ) {
-            if (closed) return
             AppLog.d(TAG, "Socket fermé (par ${if (closedByServer) "le serveur" else "l'app"})")
-            applyEvent(VTubeStudioConnectionEvent.Disconnect)
+            onSocketLost(webSocket, VTubeStudioConnectionEvent.Disconnect)
         }
 
         override fun onError(webSocket: WebSocket, cause: WebSocketException) {
-            if (closed) return
-            AppLog.w(TAG, "Erreur WebSocket VTube Studio ($host:$port)", cause)
-            applyEvent(VTubeStudioConnectionEvent.SocketFailed(cause.message ?: "Erreur de connexion"))
+            if (!isCurrent(webSocket)) return
+            logFailure("Erreur WebSocket VTube Studio ($host:$port)", cause)
+            onSocketLost(webSocket, VTubeStudioConnectionEvent.SocketFailed(cause.message ?: "Erreur de connexion"))
         }
 
         override fun onConnectError(webSocket: WebSocket, exception: WebSocketException) {
-            if (closed) return
-            AppLog.w(TAG, "Échec de connexion WebSocket VTube Studio ($host:$port)", exception)
-            applyEvent(VTubeStudioConnectionEvent.SocketFailed(exception.message ?: "Connexion échouée"))
+            if (!isCurrent(webSocket)) return
+            logFailure("Échec de connexion WebSocket VTube Studio ($host:$port)", exception)
+            onSocketLost(webSocket, VTubeStudioConnectionEvent.SocketFailed(exception.message ?: "Connexion échouée"))
         }
     }
 }

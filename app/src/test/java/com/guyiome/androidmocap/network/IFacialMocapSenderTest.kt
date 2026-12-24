@@ -1,5 +1,6 @@
 package com.guyiome.androidmocap.network
 
+import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.BlendshapeScore
 import com.guyiome.androidmocap.tracking.FaceTrackingResult
 import org.junit.Assert.assertEquals
@@ -29,6 +30,28 @@ class IFacialMocapSenderTest {
     @Test
     fun `pas de suffixe -- nom inchange`() {
         assertEquals("jawOpen", IFacialMocapSender.toIFacialMocapName("jawOpen"))
+    }
+
+    @Test
+    fun `bouche et machoire de cote -- le nom reste entier`() {
+        listOf("mouthLeft", "mouthRight", "jawLeft", "jawRight").forEach {
+            assertEquals(it, IFacialMocapSender.toIFacialMocapName(it))
+        }
+    }
+
+    @Test
+    fun `les 52 noms envoyes sont exactement ceux d'iFacialMocap`() {
+        // Relevés dans ce qu'envoie la vraie app iFacialMocap (Android, 24 décembre 2026).
+        val expected = """
+            browDown_L browDown_R browInnerUp browOuterUp_L browOuterUp_R cheekPuff cheekSquint_L cheekSquint_R
+            eyeBlink_L eyeBlink_R eyeLookDown_L eyeLookDown_R eyeLookIn_L eyeLookIn_R eyeLookOut_L eyeLookOut_R
+            eyeLookUp_L eyeLookUp_R eyeSquint_L eyeSquint_R eyeWide_L eyeWide_R jawForward jawLeft jawOpen jawRight
+            mouthClose mouthDimple_L mouthDimple_R mouthFrown_L mouthFrown_R mouthFunnel mouthLeft mouthLowerDown_L
+            mouthLowerDown_R mouthPress_L mouthPress_R mouthPucker mouthRight mouthRollLower mouthRollUpper
+            mouthShrugLower mouthShrugUpper mouthSmile_L mouthSmile_R mouthStretch_L mouthStretch_R mouthUpperUp_L
+            mouthUpperUp_R noseSneer_L noseSneer_R tongueOut
+        """.trim().split(Regex("\\s+")).toSet()
+        assertEquals(expected, BlendshapeCatalog.all.map { IFacialMocapSender.toIFacialMocapName(it.second) }.toSet())
     }
 
     @Test

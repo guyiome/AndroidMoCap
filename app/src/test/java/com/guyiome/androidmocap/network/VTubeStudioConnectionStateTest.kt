@@ -143,4 +143,34 @@ class VTubeStudioConnectionStateTest {
         assertEquals(failed, next(failed, VTubeStudioConnectionEvent.AuthTokenApproved("token")))
         assertEquals(failed, next(failed, VTubeStudioConnectionEvent.Authenticated))
     }
+
+    @Test
+    fun `ConnectionLost passe a Reconnecting depuis tous les etats sauf un echec`() {
+        listOf(
+            VTubeStudioConnectionState.Disconnected,
+            VTubeStudioConnectionState.Connecting,
+            VTubeStudioConnectionState.AwaitingUserApproval,
+            VTubeStudioConnectionState.Authenticating,
+            VTubeStudioConnectionState.Authenticated,
+            VTubeStudioConnectionState.ParametersRegistered,
+            VTubeStudioConnectionState.Reconnecting,
+        ).forEach { state ->
+            assertEquals("depuis $state", VTubeStudioConnectionState.Reconnecting, next(state, VTubeStudioConnectionEvent.ConnectionLost))
+        }
+    }
+
+    @Test
+    fun `ConnectionLost apres un refus d'autorisation reste en echec -- on n'insiste pas`() {
+        val refused = VTubeStudioConnectionState.Failed("refusé")
+        assertEquals(refused, next(refused, VTubeStudioConnectionEvent.ConnectionLost))
+    }
+
+    @Test
+    fun `Reconnecting se quitte par un nouvel essai ou une deconnexion, rien d'autre`() {
+        val state = VTubeStudioConnectionState.Reconnecting
+        assertEquals(VTubeStudioConnectionState.Connecting, next(state, VTubeStudioConnectionEvent.Connect))
+        assertEquals(VTubeStudioConnectionState.Disconnected, next(state, VTubeStudioConnectionEvent.Disconnect))
+        assertEquals(state, next(state, VTubeStudioConnectionEvent.Authenticated))
+        assertEquals(state, next(state, VTubeStudioConnectionEvent.ParametersReady))
+    }
 }

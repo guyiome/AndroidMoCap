@@ -2,8 +2,10 @@ package com.guyiome.androidmocap.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -71,7 +75,12 @@ fun ConnectionSettingsScreen(
             .background(Color.Black.copy(alpha = 0.92f))
             .blockClicksBehind()
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.connection_title),
@@ -95,19 +104,21 @@ fun ConnectionSettingsScreen(
                 color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
             )
-            Row(modifier = Modifier.padding(top = 8.dp)) {
+            // À la ligne si besoin : sur un petit écran ou en texte agrandi, les trois puces ne tiennent pas côte à côte.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
                 FilterChip(
                     selected = uiState.connectionType == ConnectionType.VMC,
                     onClick = { onSelectConnectionType(ConnectionType.VMC) },
                     label = { Text(stringResource(R.string.connection_type_vmc)) },
                 )
-                Spacer(Modifier.width(8.dp))
                 FilterChip(
                     selected = uiState.connectionType == ConnectionType.IFACIALMOCAP,
                     onClick = { onSelectConnectionType(ConnectionType.IFACIALMOCAP) },
                     label = { Text(stringResource(R.string.connection_type_udp_vbridger)) },
                 )
-                Spacer(Modifier.width(8.dp))
                 FilterChip(
                     selected = uiState.connectionType == ConnectionType.VTUBE_STUDIO,
                     onClick = { onSelectConnectionType(ConnectionType.VTUBE_STUDIO) },
@@ -132,7 +143,7 @@ fun ConnectionSettingsScreen(
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.width(8.dp))
-                        if (uiState.vmcEnabled) {
+                        if (uiState.vmcEnabled || uiState.vmcConnecting) {
                             Button(onClick = onDisconnectVmc) { Text(stringResource(R.string.action_stop)) }
                         } else {
                             Button(onClick = { onConnectVmc(vmcHostInput) }) { Text(stringResource(R.string.action_send)) }
@@ -142,6 +153,11 @@ fun ConnectionSettingsScreen(
                         Text(
                             stringResource(R.string.connection_vmc_active_status, uiState.vmcTargetLabel),
                             color = Color(0xFF9FE7B0),
+                        )
+                    } else if (uiState.vmcConnecting && uiState.vmcTargetLabel.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.connection_status_retrying, uiState.vmcTargetLabel),
+                            color = Color(0xFFFFB74D),
                         )
                     }
                 }
@@ -220,6 +236,7 @@ fun ConnectionSettingsScreen(
                         color = when {
                             state == VTubeStudioConnectionState.ParametersRegistered -> Color(0xFF9FE7B0)
                             state is VTubeStudioConnectionState.Failed -> Color(0xFFFF8080)
+                            state == VTubeStudioConnectionState.Reconnecting -> Color(0xFFFFB74D)
                             else -> Color.White.copy(alpha = 0.8f)
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -292,5 +309,6 @@ private fun vtsStatusText(state: VTubeStudioConnectionState, targetLabel: String
     // cible) restait affiché tel quel plutôt que remplacé -- stringResource() ne détecte pas un
     // placeholder non fourni, il faut explicitement passer chaque argument attendu par la chaîne.
     VTubeStudioConnectionState.ParametersRegistered -> stringResource(R.string.connection_vts_status_connected, targetLabel)
+    VTubeStudioConnectionState.Reconnecting -> stringResource(R.string.connection_status_retrying, targetLabel)
     is VTubeStudioConnectionState.Failed -> stringResource(R.string.error_vts_connection_failed, state.reason)
 }

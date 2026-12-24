@@ -26,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -274,7 +273,7 @@ private fun BlendshapeSelectionRow(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 36.dp)) {
-            Slider(
+            ValueSlider(
                 value = weight,
                 onValueChange = onWeightChange,
                 valueRange = BLENDSHAPE_WEIGHT_MIN..BLENDSHAPE_WEIGHT_MAX,

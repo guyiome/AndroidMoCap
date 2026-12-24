@@ -19,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -100,7 +99,7 @@ fun ExperimentalFeaturesScreen(
                     color = Color.White.copy(alpha = 0.7f),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Slider(
+                ValueSlider(
                     value = uiState.eyeSmoothingLevel.toFloat(),
                     onValueChange = { onSetEyeSmoothingLevel(it.roundToInt()) },
                     valueRange = 1f..EYE_SMOOTHING_MS.size.toFloat(),

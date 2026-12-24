@@ -104,6 +104,11 @@ Three output protocols, mutually exclusive (only one active at a time, chosen in
 
 The phone and the receiving PC must be on the same local Wi-Fi network in all three cases.
 
+When a working VMC or VTube Studio connection drops (receiving software closed, Wi-Fi cut), the app
+reconnects by itself: the connection icon turns amber while it retries every 3 seconds, and tapping
+it cancels. A slow PC doesn't make the avatar replay late movements: the app skips frames until
+VTube Studio has caught up.
+
 ### 3.4 User interface
 
 - **Startup loading screen**: a brief screen (app logo, "Loading" message, indeterminate progress

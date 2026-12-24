@@ -34,12 +34,18 @@ sealed interface VTubeStudioConnectionState {
     /** Prêt à streamer : authentifié et tous les paramètres créés/mis à jour côté VTube Studio. */
     data object ParametersRegistered : VTubeStudioConnectionState
 
+    /**
+     * Connexion perdue alors qu'elle marchait. `VTubeStudioSender` retente tout seul, jusqu'à ce qu'elle
+     * reprenne ou que l'utilisateur arrête.
+     */
+    data object Reconnecting : VTubeStudioConnectionState
+
     /** Échec à n'importe quelle étape -- [reason] est un message destiné à l'UI, pas une exception. */
     data class Failed(val reason: String) : VTubeStudioConnectionState
 }
 
 internal sealed interface VTubeStudioConnectionEvent {
-    /** Nouvelle tentative de connexion demandée par l'utilisateur -- depuis `Disconnected`/`Failed`. */
+    /** Nouvelle tentative, demandée par l'utilisateur ou automatique après une perte de connexion. */
     data object Connect : VTubeStudioConnectionEvent
 
     /** Socket ouvert -- [hasStoredToken] détermine ré-auth directe ou nouveau popup d'autorisation. */
@@ -66,6 +72,9 @@ internal sealed interface VTubeStudioConnectionEvent {
     /** Fermeture/erreur du socket lui-même, valide depuis n'importe quel état. */
     data class SocketFailed(val reason: String) : VTubeStudioConnectionEvent
 
+    /** Même chose, mais la connexion avait déjà marché : on la retentera. */
+    data object ConnectionLost : VTubeStudioConnectionEvent
+
     /** Déconnexion explicite (utilisateur ou `onCleared()`), valide depuis n'importe quel état. */
     data object Disconnect : VTubeStudioConnectionEvent
 }
@@ -74,12 +83,19 @@ internal fun nextVTubeStudioConnectionState(
     state: VTubeStudioConnectionState,
     event: VTubeStudioConnectionEvent,
 ): VTubeStudioConnectionState {
-    // Ces deux événements sont valides depuis n'importe quel état -- traités avant le `when` par état.
+    // Événements valides depuis n'importe quel état -- traités avant le `when` par état.
     if (event is VTubeStudioConnectionEvent.Disconnect) return VTubeStudioConnectionState.Disconnected
     if (event is VTubeStudioConnectionEvent.SocketFailed) return VTubeStudioConnectionState.Failed(event.reason)
+    // Sauf depuis `Failed` : après un refus d'autorisation, insister ferait réapparaître la demande dans
+    // VTube Studio à chaque redémarrage.
+    if (event is VTubeStudioConnectionEvent.ConnectionLost && state !is VTubeStudioConnectionState.Failed) {
+        return VTubeStudioConnectionState.Reconnecting
+    }
 
     return when (state) {
-        VTubeStudioConnectionState.Disconnected, is VTubeStudioConnectionState.Failed -> when (event) {
+        VTubeStudioConnectionState.Disconnected,
+        VTubeStudioConnectionState.Reconnecting,
+        is VTubeStudioConnectionState.Failed -> when (event) {
             VTubeStudioConnectionEvent.Connect -> VTubeStudioConnectionState.Connecting
             else -> state
         }
@@ -109,7 +125,7 @@ internal fun nextVTubeStudioConnectionState(
             else -> state
         }
 
-        // État terminal stable : seuls Disconnect/SocketFailed (déjà gérés plus haut) en sortent.
+        // État terminal stable : seuls les événements déjà gérés plus haut en sortent.
         VTubeStudioConnectionState.ParametersRegistered -> state
     }
 }
