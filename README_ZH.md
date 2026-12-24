@@ -20,8 +20,11 @@ blendshape 数据流。
   入门级（CPU）设备均可运行，无需任何配置；GPU 委托初始化失败时自动回退到 CPU。
 - 通过 MediaPipe Face Landmarker 提供 **52 个 ARKit 格式的 blendshape**，以及视线方向估算（MediaPipe
   本身不提供该数据，由眼部相关 blendshape 重建而来）。
+- **眨单眼、鼓腮与吐舌**（实验性，默认关闭）：两个小型神经网络直接从摄像头画面中识别，全部在手机上运行，
+  无需校准。目前只从一张脸学习：欢迎反馈在你脸上的效果。
 - **三种网络输出协议**：VMC/OSC 协议（Blender、Unity）、iFacialMocap/UDP 协议（VBridger），以及通过
-  VTube Studio 自有的 Plugin API 直接集成（VTube Studio 不接受 VMC/OSC 作为输入）。
+  VTube Studio 自有的 Plugin API 直接集成（VTube Studio 不接受 VMC/OSC 作为输入）。Wi-Fi 中断或接收端软件
+  重启后，数据发送会自动恢复。
 - **按需校准中性姿态**，带倒计时。
 - 极简 HUD，无论手机朝向如何都能清晰辨识；详细设置项（可显示 blendshape 选择、低电量阈值、省电模式、
   478 点追踪网格调试叠加层）。
@@ -33,8 +36,8 @@ blendshape 数据流。
 
 ## 系统要求
 
-- Android 11（API 30）或更高版本。在 **Android 17（API 37）或更高版本**上，应用会在首次连接时请求本地
-  网络权限：Android 要求局域网内的任何通信都获得该权限，未授权时任何协议都无法连接到你的 PC。
+- Android 11（API 30）或更高版本，ARM 处理器（几乎所有手机都是）。在 **Android 17（API 37）或更高版本**上，
+  应用会在首次连接时请求本地网络权限：Android 要求局域网内的任何通信都获得该权限，未授权时任何协议都无法连接到你的 PC。
 - 一台带前置摄像头的**真实设备**——Android 模拟器无法提供可用于追踪的摄像头画面。
 - 手机与接收端 PC 需处于**同一局域网 Wi-Fi**。
 
@@ -77,7 +80,7 @@ IP 地址会自动打码。"分享日志"按钮可以发送该文件（例如用
    如果链接已失效，请从官方
    [Face landmark detection guide for Android](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/android)
    页面（"Model" 部分）重新获取。
-   - **可选**：用于实验性的吐舌检测功能（第三阶段，默认关闭）的第二个模型，
+   - **可选**：用于需要校准的吐舌检测功能（实验性，默认关闭）的第二个模型，
      `app/src/main/assets/image_embedder.tflite`：
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`。
      没有这个文件应用也能正常构建和运行——只有这个实验性功能需要它。

@@ -22,9 +22,14 @@ Projet personnel, développé et maintenu par une seule personne, en évolution 
   à l'entrée de gamme (CPU), avec repli automatique GPU → CPU si le délégué GPU échoue.
 - **52 blendshapes ARKit** via MediaPipe Face Landmarker, plus une estimation de la direction du
   regard (non fournie nativement par MediaPipe, reconstruite à partir des blendshapes oculaires).
+- **Clins d'œil, joues gonflées et langue tirée** (expérimental, désactivé par défaut) : deux petits
+  réseaux de neurones les lisent directement dans l'image de la caméra, sur le téléphone, sans
+  calibration. Ils n'ont appris qu'un seul visage pour l'instant : ton retour sur ce que ça donne
+  avec le tien est le bienvenu.
 - **Triple sortie réseau** : protocole VMC/OSC (Blender, Unity), protocole iFacialMocap/UDP
   (VBridger), et intégration directe VTube Studio via son API Plugin propriétaire (VTube Studio ne
-  reçoit pas VMC/OSC en entrée).
+  reçoit pas VMC/OSC en entrée). Après une coupure de Wi-Fi ou un redémarrage du logiciel receveur,
+  l'envoi reprend tout seul.
 - **Calibrage de pose neutre** à la demande, avec compte à rebours.
 - HUD minimal et lisible quelle que soit l'orientation du téléphone, réglages détaillés (sélection
   des blendshapes affichés, seuil de batterie faible, mode économie d'énergie, overlay de debug du
@@ -39,9 +44,10 @@ Projet personnel, développé et maintenu par une seule personne, en évolution 
 
 ## Prérequis
 
-- Android 11 (API 30) ou plus. Sur **Android 17 (API 37) ou plus**, l'app demande la permission
-  d'accès au réseau local à la première connexion : Android l'exige pour tout trafic sur ton
-  réseau, et sans elle aucun protocole ne peut atteindre ton PC.
+- Android 11 (API 30) ou plus, avec un processeur ARM (presque tous les téléphones). Sur
+  **Android 17 (API 37) ou plus**, l'app demande la permission d'accès au réseau local à la première
+  connexion : Android l'exige pour tout trafic sur ton réseau, et sans elle aucun protocole ne peut
+  atteindre ton PC.
 - Un **appareil physique** avec caméra frontale -- l'émulateur Android ne fournit pas de flux
   caméra exploitable pour le tracking.
 - Téléphone et PC receveur sur le **même réseau Wi-Fi local**.
@@ -95,8 +101,8 @@ problème) -- entièrement à l'initiative de l'utilisateur, qui choisit la dest
    Si le lien a changé, repartir de la page officielle
    [Face landmark detection guide for Android](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/android)
    (section "Model").
-   - **Optionnel** : pour la détection expérimentale de la langue tirée (étage 3, désactivée par
-     défaut), un second modèle, `app/src/main/assets/image_embedder.tflite` :
+   - **Optionnel** : pour la détection de la langue tirée qui demande une calibration (expérimentale,
+     désactivée par défaut), un second modèle, `app/src/main/assets/image_embedder.tflite` :
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`.
      L'app compile et fonctionne normalement sans -- seule cette fonctionnalité expérimentale en a besoin.
 2. Ouvrir le dossier dans Android Studio (`File > Open`). Le premier sync Gradle télécharge AGP,

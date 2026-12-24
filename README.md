@@ -21,9 +21,13 @@ Personal project, developed and maintained by a single person, in active develop
   with automatic GPU → CPU fallback if the GPU delegate fails.
 - **52 ARKit blendshapes** via MediaPipe Face Landmarker, plus gaze-direction estimation (not
   natively provided by MediaPipe, reconstructed from eye blendshapes).
+- **Winks, puffed cheeks and tongue** (experimental, off by default): two small neural networks read
+  them straight from the camera image, on the phone, with no calibration. They have learned from a
+  single face so far: feedback on how they do on yours is welcome.
 - **Triple network output**: VMC/OSC protocol (Blender, Unity), iFacialMocap/UDP protocol
   (VBridger), and direct VTube Studio integration via its own proprietary Plugin API (VTube Studio
-  doesn't accept VMC/OSC as input).
+  doesn't accept VMC/OSC as input). After a Wi-Fi cut or a restart of the receiving software, sending
+  resumes on its own.
 - **On-demand neutral-pose calibration**, with a countdown.
 - Minimal HUD readable regardless of phone orientation, detailed settings (displayed-blendshape
   selection, low-battery threshold, power-save mode, 478-point tracking-mesh debug overlay).
@@ -37,9 +41,9 @@ Personal project, developed and maintained by a single person, in active develop
 
 ## Requirements
 
-- Android 11 (API 30) or later. On **Android 17 (API 37) or later**, the app asks for the local
-  network permission the first time you connect: Android requires it for any traffic on your LAN,
-  and without it no protocol can reach your PC.
+- Android 11 (API 30) or later, on an ARM processor (nearly every phone has one). On **Android 17
+  (API 37) or later**, the app asks for the local network permission the first time you connect:
+  Android requires it for any traffic on your LAN, and without it no protocol can reach your PC.
 - A **physical device** with a front camera -- the Android emulator doesn't provide a usable camera
   feed for tracking.
 - Phone and receiving PC on the **same local Wi-Fi network**.
@@ -92,7 +96,8 @@ automatically masked outside development builds. A "Share logs" button lets you 
    If the link has changed, start from the official
    [Face landmark detection guide for Android](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/android)
    page (the "Model" section).
-   - **Optional**: for experimental tongue-out detection (stage 3, off by default), a second model,
+   - **Optional**: for the tongue-out detection that needs a calibration (experimental, off by
+     default), a second model,
      `app/src/main/assets/image_embedder.tflite`:
      `https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite`.
      The app builds and runs normally without it -- only this experimental feature needs it.
