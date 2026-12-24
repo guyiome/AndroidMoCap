@@ -40,6 +40,11 @@ android {
         versionName = "0.3.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Téléphones seulement : les bibliothèques x86 de MediaPipe, utiles aux seuls émulateurs, pèsent la
+        // moitié de l'APK. De toute façon, le tracking demande un vrai appareil (voir README).
+        //noinspection ChromeOsAbiSupport
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {

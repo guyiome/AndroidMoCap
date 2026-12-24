@@ -68,8 +68,17 @@
                 tools:node="remove" />
         </service>
 
+        <!--
+             configChanges : sans lui, passer en thème sombre (ce que fait aussi l'économiseur de batterie),
+             changer la taille du texte ou brancher un clavier recrée l'activité, donc la caméra : l'avatar
+             se figeait 1,1 s sur un ROG Phone II et les menus ouverts se refermaient. L'app n'a qu'un jeu de
+             couleurs et Compose suit ces changements tout seul. `locale` en est absent exprès : le choix de
+             la langue a besoin de cette recréation. `orientation` aussi : CameraX fixe le sens de l'image à
+             la création.
+        -->
         <activity
             android:name=".MainActivity"
+            android:configChanges="uiMode|fontScale|density|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:exported="true"
             android:screenOrientation="portrait">
             <intent-filter>

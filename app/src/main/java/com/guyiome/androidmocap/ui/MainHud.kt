@@ -59,8 +59,8 @@ fun MainHud(
     onOpenUpdate: () -> Unit,
 ) {
     // "En cours" par type :
-    // - VMC : résolution DNS/construction du socket (connectVmcTarget) -- généralement bref, mais
-    //   affiché pour rester cohérent avec les deux autres types.
+    // - VMC : résolution DNS/construction du socket (connectVmcTarget), généralement brève, ou plus
+    //   personne n'écoute côté cible et l'app retente.
     // - iFacialMocap : en écoute mais VBridger pas encore connecté (l'app attend passivement le
     //   handshake -- voir IFacialMocapSender).
     // - VTube Studio : cycle de connexion en plusieurs étapes asynchrones (voir
@@ -124,10 +124,8 @@ fun MainHud(
             // Connexion -- appuyer connecte/déconnecte selon le type choisi dans les réglages.
             // Teinte ambre pendant qu'une connexion progresse, quel que soit le type (même couleur
             // que l'avertissement thermique ci-dessus, cohérence visuelle). Un appui dans cet état
-            // annule la tentative pour iFacialMocap/VTube Studio (MainViewModel.toggleActiveConnection
-            // s'en charge déjà) ; pour VMC, la fenêtre "en cours" est si brève (pas de vrai lookup
-            // réseau pour une IP) qu'un appui pendant celle-ci ne fait dans les faits que relancer
-            // une connexion déjà sur le point d'aboutir -- sans conséquence en pratique.
+            // annule la tentative (MainViewModel.toggleActiveConnection s'en charge), y compris quand
+            // l'app retente toute seule une connexion perdue.
             IconButton(onClick = onToggleConnection, modifier = Modifier.size(28.dp)) {
                 Icon(
                     imageVector = if (isConnected) Icons.Filled.Link else Icons.Filled.LinkOff,

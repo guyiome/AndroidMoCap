@@ -93,6 +93,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -146,9 +147,8 @@ data class MainUiState(
     // VMC (connexion directe : on saisit l'IP du PC cible -- Blender / Unity, pas VTube Studio)
     val vmcEnabled: Boolean = false,
     val vmcTargetLabel: String = "",
-    // Vrai pendant la résolution DNS/construction du socket (voir connectVmcTarget) -- généralement
-    // très bref (IP déjà résolue, pas de vrai lookup réseau) mais affiché quand même pour rester
-    // cohérent avec les deux autres types de connexion.
+    // Vrai pendant la résolution DNS/construction du socket (voir connectVmcTarget, généralement très
+    // bref), puis chaque fois que plus personne n'écoute côté cible, le temps qu'elle revienne.
     val vmcConnecting: Boolean = false,
     // iFacialMocap / MeowFace (le PC initie -- pratique pour VBridger, pas besoin de saisir d'IP ici)
     val localIpAddress: String = "",
@@ -399,6 +399,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var faceLandmarkerHelper: FaceLandmarkerHelper? = null
     private var cameraController: CameraController? = null
     private var vmcSender: VmcOscSender? = null
+    private var vmcConnectJob: Job? = null
     private var iFacialMocapSender: IFacialMocapSender? = null
     private var vtubeStudioSender: VTubeStudioSender? = null
     // Jeton d'authentification VTube Studio courant (voir ConnectionSettingsStore.vtsAuthToken) --
@@ -1940,7 +1941,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleActiveConnection() {
         when (_uiState.value.connectionType) {
             ConnectionType.VMC -> {
-                if (_uiState.value.vmcEnabled) {
+                if (_uiState.value.vmcEnabled || _uiState.value.vmcConnecting) {
                     disconnectVmcTarget()
                 } else {
                     val host = _uiState.value.savedVmcHost
@@ -1982,12 +1983,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun connectVmcTarget(hostText: String, port: Int = VmcOscSender.DEFAULT_PORT) {
         if (!ensureLocalNetworkPermission { connectVmcTarget(hostText, port) }) return
         _uiState.update { it.copy(vmcConnecting = true) }
-        viewModelScope.launch(Dispatchers.IO) {
+        vmcConnectJob?.cancel()
+        vmcConnectJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val address = InetAddress.getByName(hostText)
+                ensureActive() // annulée pendant la recherche de l'adresse, voir disconnectVmcTarget()
                 vmcSender?.close()
                 lateinit var sender: VmcOscSender
-                sender = VmcOscSender(address, port, onConnectionLost = { onVmcConnectionLost(sender) })
+                sender = VmcOscSender(address, port, onListeningChanged = { listening -> onVmcListeningChanged(sender, listening) })
                 // Vérifié explicitement (relecture globale du 7 août 2026) : le
                 // constructeur ne propage jamais d'exception même si l'ouverture du port UDP
                 // local échoue (voir VmcOscSender.connect()) -- sans cette vérification, l'UI
@@ -2006,6 +2009,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val message = getApplication<Application>().getString(R.string.error_vmc_connection_failed, hostText)
                     _uiState.update { it.copy(vmcEnabled = false, vmcConnecting = false, errorMessage = message) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val message = getApplication<Application>().getString(R.string.error_vmc_invalid_address, hostText)
                 _uiState.update { it.copy(vmcConnecting = false, errorMessage = message) }
@@ -2015,6 +2020,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnectVmcTarget() {
         val wasConnected = _uiState.value.vmcEnabled
+        vmcConnectJob?.cancel()
         vmcSender?.close()
         vmcSender = null
         _uiState.update { it.copy(vmcEnabled = false, vmcConnecting = false, vmcTargetLabel = "") }
@@ -2022,21 +2028,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Callback de [VmcOscSender.onConnectionLost] (voir son kdoc) -- déclenché depuis le thread
-     * d'envoi dédié de [VmcOscSender] quand un envoi révèle que plus personne n'écoute côté cible
-     * (ex. Blender/Unity fermé). Revue de code, 13 août 2026 : l'icône restait "connecté"
-     * indéfiniment jusqu'ici, [vmcEnabled][MainUiState.vmcEnabled] n'étant qu'un interrupteur local
-     * jamais remis à jour par une vraie perte de connexion.
+     * Plus personne n'écoute côté cible (ex. Blender/Unity fermé), ou quelqu'un écoute de nouveau. Appelé
+     * depuis le thread d'envoi de [VmcOscSender], qui retente tout seul : l'état repasse simplement par
+     * « connexion en cours », et l'utilisateur peut annuler.
      *
      * Vérifie l'identité de [sender] avant de toucher à l'état : si l'utilisateur s'est reconnecté
      * entretemps ([vmcSender] a changé), ce callback appartient à une connexion déjà abandonnée.
      */
-    private fun onVmcConnectionLost(sender: VmcOscSender) {
+    private fun onVmcListeningChanged(sender: VmcOscSender, listening: Boolean) {
         if (vmcSender !== sender) return
-        vmcSender?.close()
-        vmcSender = null
-        _uiState.update { it.copy(vmcEnabled = false, vmcConnecting = false, vmcTargetLabel = "") }
-        AppLog.i(TAG, "VMC déconnecté (cible injoignable)")
+        _uiState.update { it.copy(vmcEnabled = listening, vmcConnecting = !listening) }
+        AppLog.i(TAG, if (listening) "VMC : la cible écoute de nouveau" else "VMC : la cible n'écoute plus, nouvel essai régulier")
     }
 
     // --- VTube Studio : intégration directe via l'API Plugin ---

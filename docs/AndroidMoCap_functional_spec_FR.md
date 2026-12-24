@@ -104,6 +104,11 @@ réglages) :
 
 Le téléphone et le PC receveur doivent être sur le même réseau Wi-Fi local dans les trois cas.
 
+Quand une connexion VMC ou VTube Studio qui marchait se coupe (logiciel receveur fermé, Wi-Fi
+coupé), l'app se reconnecte toute seule : l'icône de connexion passe à l'ambre pendant qu'elle
+retente toutes les 3 secondes, et un appui annule. Un PC qui rame ne fait pas rejouer à l'avatar des
+mouvements en retard : l'app saute des images le temps que VTube Studio rattrape.
+
 ### 3.4 Interface utilisateur
 
 - **Écran de chargement au démarrage** : bref écran (logo de l'app, message "Chargement", barre de
