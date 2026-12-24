@@ -110,7 +110,7 @@ class TongueEmbeddingHelper(
 
     /**
      * Calcule l'embedding de [bitmap] (image de la bouche déjà découpée et redressée, voir
-     * [renderMouthBitmap]) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
+     * [renderFaceCrop]) -- appel synchrone, à ne faire que sur des frames candidates déjà filtrées
      * par les étages 1+2, jamais en continu. `null` en cas d'échec (embedder pas prêt, image
      * invalide, aucun embedding renvoyé) plutôt qu'une exception -- même contrat que
      * `sampleMouthTonguePixelRatio` (MainViewModel.kt) dans le même genre de situation.

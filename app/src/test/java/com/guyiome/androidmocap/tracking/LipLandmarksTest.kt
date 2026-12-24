@@ -5,72 +5,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.cos
-import kotlin.math.sin
 
-/**
- * Couvre [mouthOpennessRatio] et [mouthCrop] -- purs, testables en JVM.
- *
- * Les landmarks viennent du visage de référence officiel de MediaPipe (`canonical_face_model.obj`, en
- * cm, y vers le haut), projeté dans l'image avec l'inclinaison voulue -- pas de coordonnées inventées
- * à partir des constantes de [LipLandmarkIndices]. C'est ce qui manquait à la version précédente de ces
- * tests : ils plaçaient les "coins de bouche" d'après les constantes elles-mêmes, et passaient donc
- * aussi bien avec des indices inversés.
- */
+/** Couvre [mouthOpennessRatio] et [mouthCrop] -- purs, testables en JVM. Visage : [canonicalFaceCm]. */
 class LipLandmarksTest {
 
     private val delta = 0.01f
 
-    private val canonicalFaceCm = mapOf(
-        0 to (0.000f to -3.406f), // lèvre supérieure, bord externe
-        2 to (0.000f to -2.089f), // base du nez
-        10 to (0.000f to 8.262f), // haut du front
-        13 to (0.000f to -3.994f), // lèvre supérieure, bord interne
-        14 to (0.000f to -4.542f), // lèvre inférieure, bord interne
-        17 to (0.000f to -5.365f), // lèvre inférieure, bord externe
-        33 to (-4.446f to 2.664f), // coin externe de l'œil
-        61 to (-2.456f to -4.343f), // coin de bouche
-        152 to (0.000f to -9.403f), // menton
-        263 to (4.446f to 2.664f), // coin externe de l'œil
-        291 to (2.456f to -4.343f), // coin de bouche
-    )
-
-    /** Projection visage (cm) -> image (px), et son inverse pour lire un recadrage en cm. */
-    private class Pose(
-        val rollDegrees: Float,
-        val imageWidthPx: Int = 480,
-        val imageHeightPx: Int = 640,
-        val pxPerCm: Float = 12f,
-        val centerX: Float = imageWidthPx / 2f,
-        val centerY: Float = imageHeightPx / 2f,
-    ) {
-        private val c = cos(Math.toRadians(rollDegrees.toDouble())).toFloat()
-        private val s = sin(Math.toRadians(rollDegrees.toDouble())).toFloat()
-
-        fun toImagePx(cm: Pair<Float, Float>): Pair<Float, Float> {
-            val x = cm.first * pxPerCm
-            val y = -cm.second * pxPerCm
-            return (centerX + x * c - y * s) to (centerY + x * s + y * c)
-        }
-
-        fun toFaceCm(px: Pair<Float, Float>): Pair<Float, Float> {
-            val dx = px.first - centerX
-            val dy = px.second - centerY
-            return ((dx * c + dy * s) / pxPerCm) to (-(-dx * s + dy * c) / pxPerCm)
-        }
-    }
-
-    private fun landmarks(pose: Pose, face: Map<Int, Pair<Float, Float>> = canonicalFaceCm): List<Pair<Float, Float>> {
-        val list = MutableList(478) { 0f to 0f }
-        face.forEach { (index, cm) ->
-            val (x, y) = pose.toImagePx(cm)
-            list[index] = (x / pose.imageWidthPx) to (y / pose.imageHeightPx)
-        }
-        return list
-    }
-
-    private fun crop(pose: Pose, face: Map<Int, Pair<Float, Float>> = canonicalFaceCm): MouthCrop? =
-        mouthCrop(landmarks(pose, face), pose.imageWidthPx, pose.imageHeightPx)
+    private fun crop(pose: Pose, face: Map<Int, Pair<Float, Float>> = canonicalFaceCm): FaceCrop? =
+        mouthCrop(canonicalLandmarks(pose, face), pose.imageWidthPx, pose.imageHeightPx)
 
     private fun assertFramesMouthAndTongue(pose: Pose) {
         val crop = crop(pose)
@@ -150,21 +92,21 @@ class LipLandmarksTest {
         assertNull(mouthCrop(emptyList(), 480, 640))
         assertNull(mouthCrop(List(10) { 0f to 0f }, 480, 640))
         assertNull(mouthCrop(List(478) { 0.5f to 0.5f }, 480, 640))
-        assertNull(mouthCrop(landmarks(Pose(0f)), 0, 640))
-        assertNull(mouthCrop(landmarks(Pose(0f)), 480, 0))
+        assertNull(mouthCrop(canonicalLandmarks(Pose(0f)), 0, 640))
+        assertNull(mouthCrop(canonicalLandmarks(Pose(0f)), 480, 0))
     }
 
     @Test
     fun `mouthOpennessRatio rapporte l'ecart des levres a la largeur de bouche`() {
         val pose = Pose(rollDegrees = 0f)
-        val ratio = mouthOpennessRatio(landmarks(pose), pose.imageWidthPx, pose.imageHeightPx)
+        val ratio = mouthOpennessRatio(canonicalLandmarks(pose), pose.imageWidthPx, pose.imageHeightPx)
         assertEquals((4.542f - 3.994f) / (2f * 2.456f), ratio, delta)
     }
 
     @Test
     fun `mouthOpennessRatio est le meme en portrait et en paysage malgre une image non carree`() {
         val open = canonicalFaceCm + (14 to (0f to -7f))
-        fun ratio(pose: Pose) = mouthOpennessRatio(landmarks(pose, open), pose.imageWidthPx, pose.imageHeightPx)
+        fun ratio(pose: Pose) = mouthOpennessRatio(canonicalLandmarks(pose, open), pose.imageWidthPx, pose.imageHeightPx)
         assertEquals(ratio(Pose(0f)), ratio(Pose(-90f)), delta)
         assertEquals(ratio(Pose(0f)), ratio(Pose(30f)), delta)
     }
@@ -174,6 +116,6 @@ class LipLandmarksTest {
         assertEquals(0f, mouthOpennessRatio(emptyList(), 480, 640), delta)
         assertEquals(0f, mouthOpennessRatio(List(10) { 0f to 0f }, 480, 640), delta)
         assertEquals(0f, mouthOpennessRatio(List(478) { 0.5f to 0.5f }, 480, 640), delta)
-        assertEquals(0f, mouthOpennessRatio(landmarks(Pose(0f)), 0, 640), delta)
+        assertEquals(0f, mouthOpennessRatio(canonicalLandmarks(Pose(0f)), 0, 640), delta)
     }
 }

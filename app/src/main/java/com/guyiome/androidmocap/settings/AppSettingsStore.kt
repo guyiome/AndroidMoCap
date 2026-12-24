@@ -14,6 +14,7 @@ import com.guyiome.androidmocap.network.GitHubRelease
 import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
+import com.guyiome.androidmocap.tracking.DEFAULT_EYE_SMOOTHING_LEVEL
 import com.guyiome.androidmocap.tracking.TrackingTier
 import com.guyiome.androidmocap.tracking.TrackingTierSelector
 import kotlinx.coroutines.flow.Flow
@@ -48,6 +49,8 @@ class AppSettingsStore(private val context: Context) {
         val LOG_LEVEL = stringPreferencesKey("log_level")
         val MIRROR_MODE = booleanPreferencesKey("mirror_mode_enabled")
         val TONGUE_OUT_DETECTION = booleanPreferencesKey("tongue_out_detection_enabled")
+        val LEARNED_EXPRESSIONS = booleanPreferencesKey("learned_expressions_enabled")
+        val EYE_SMOOTHING = intPreferencesKey("eye_smoothing_level")
         val TONGUE_REFERENCES_CALIBRATED = booleanPreferencesKey("tongue_references_calibrated")
         val TONGUE_CALIBRATION_RECORDING_DURATION_MS = longPreferencesKey("tongue_calibration_recording_duration_ms")
         val TONGUE_CLASSIFICATION_MARGIN = floatPreferencesKey("tongue_classification_margin_v2")
@@ -256,6 +259,27 @@ class AppSettingsStore(private val context: Context) {
 
     suspend fun setTongueOutDetectionEnabled(enabled: Boolean) {
         context.appSettingsDataStore.edit { prefs -> prefs[Keys.TONGUE_OUT_DETECTION] = enabled }
+    }
+
+    /**
+     * Yeux, joues, langue et moue lus par nos propres réseaux ([com.guyiome.androidmocap.tracking.LearnedFaceTracker]).
+     * Éteint par défaut : ils n'ont appris qu'un seul visage.
+     */
+    val learnedExpressionsEnabled: Flow<Boolean> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[Keys.LEARNED_EXPRESSIONS] ?: false
+    }
+
+    suspend fun setLearnedExpressionsEnabled(enabled: Boolean) {
+        context.appSettingsDataStore.edit { prefs -> prefs[Keys.LEARNED_EXPRESSIONS] = enabled }
+    }
+
+    /** Lissage des yeux des réseaux, cran 1 à 5 (voir [com.guyiome.androidmocap.tracking.EYE_SMOOTHING_MS]). */
+    val eyeSmoothingLevel: Flow<Int> = context.appSettingsDataStore.data.map { prefs ->
+        prefs[Keys.EYE_SMOOTHING] ?: DEFAULT_EYE_SMOOTHING_LEVEL
+    }
+
+    suspend fun setEyeSmoothingLevel(level: Int) {
+        context.appSettingsDataStore.edit { prefs -> prefs[Keys.EYE_SMOOTHING] = level }
     }
 
     /**

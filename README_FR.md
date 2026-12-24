@@ -140,8 +140,8 @@ couvert, dans `docs/AndroidMoCap_unit_tests_FR.md`. Lancer avec :
 
 Points principaux encore ouverts :
 
-- Détection expérimentale des joues gonflées (`cheekPuff`) -- même famille que la détection de
-  langue tirée déjà implémentée, encore au stade de conception.
+- Détection expérimentale des clins d'œil, des joues et de la langue : la confirmer sur d'autres
+  visages avant de l'activer par défaut (elle n'en a appris qu'un seul pour l'instant).
 - Adaptation des écrans de réglages à l'orientation système sur grand écran (tablette).
 - Lissage réglable, en complément de l'ajustement de poids par blendshape déjà en place.
 

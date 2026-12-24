@@ -39,10 +39,16 @@ not covered, the precise reason is given each time rather than a plain "not test
 | `OneEuroFilter.kt` | Adaptive-cutoff low-pass filter (`minCutoff`, `beta`, `dCutoff`) | `OneEuroFilterTest.kt` | ✅ Covered (8 tests -- first sample unsmoothed, stable constant signal, damped isolated jump, high `beta` reduces lag on a sustained movement, low `minCutoff` smooths a noisy signal more, convergence on a held target). Integrated into `EyeBlinkCorrection.kt`. |
 | `TongueOutGate.kt` | `jawOpenGateOpen()`, `mouthGeometricGateOpen()` -- stage 1 of the tongue-out cascade | `TongueOutGateTest.kt` | ✅ Covered (9 tests -- under/at/above the threshold, 0f/1f bounds, for both gates). `jawOpenGateOpen()` is the only gate that actually blocks stage 1. `mouthGeometricGateOpen()` exists and stays tested but is diagnostic-only: a genuine "tongue out" hold can produce the same geometric signature as a pressed mouth (near-total overlap), that case is resolved by stage 3 rather than by this gate. Both this overlap and this gate's threshold were measured with an earlier, incorrect version of `mouthOpennessRatio()`: to be measured again before any new use. |
 | `LipLandmarks.kt` | `mouthOpennessRatio()`, `mouthCrop()` | `LipLandmarksTest.kt` | ✅ Covered (11 tests -- crop framed from nose to chin in portrait, in landscape (face lying on its side in the image), with the head tilted or the phone upside down, same size when the mouth opens or the head turns, `null` if the mouth or the tongue area leaves the image, if the face is too far away (`MIN_MOUTH_CROP_SIZE_PX`) or if the points or image size are unusable; openness ratio relative to mouth width, identical in portrait and landscape, 0 when it can't be measured). The cropped square is aligned with the face, not with the image. The test points come from MediaPipe's reference face (`canonical_face_model.obj`), like `LipLandmarkIndices`, and not from the constants under test: swapped indices don't go unnoticed. |
-| `MouthCropBitmap.kt` | `renderMouthBitmap()` -- cuts out the `mouthCrop()` square and straightens it, nose up | -- | ❌ Direct access to `android.graphics.Bitmap/Canvas/Matrix` -- same limitation as `CameraController.kt` below. All the geometry is in `mouthCrop()`, pure and tested. |
+| `FaceFrame.kt` | `faceFrame()`, `FaceFrame.point()`, `FaceFrame.square()` -- tilt and size of the face in the image, shared by every crop | `LipLandmarksTest.kt`, `FaceRegionsTest.kt` | ✅ Covered by the tests of the crops that use it (`LipLandmarks.kt` above, `FaceRegions.kt` below). Their test points come from MediaPipe's reference face, shared in `CanonicalFace.kt`. |
+| `FaceCropBitmap.kt` | `renderFaceCrop()` -- cuts out a square aligned with the face and straightens it, nose up | -- | ❌ Direct access to `android.graphics.Bitmap/Canvas/Matrix` -- same limitation as `CameraController.kt` below. All the geometry is in `FaceFrame.kt`, pure and tested. |
+| `SmallConvNet.kt` | `run()`, `normalize()` -- the experimental detection's small networks, computed in plain Kotlin | `SmallConvNetTest.kt` | ✅ Covered (5 tests -- with the weights shipped in the app, both networks give the same answers as PyTorch, which trained them; the images come from a formula, there is no photo of a face in the repository; weights of another size are refused; normalization ignores a change of light, channel by channel, and doesn't turn a plain image into noise). The expected answers have to be recomputed whenever the weights change. |
+| `FaceRegions.kt` | `faceRegions()`, `seenAngles()` -- squares read by the networks, angle at which the camera sees the face | `FaceRegionsTest.kt` | ✅ Covered (6 tests -- each eye whole in its own square, the lower half of the face from under the eyes to under the chin, in portrait, in both landscapes, upside down and with the head tilted; `null` without a usable face; sign and value of the angles on a head turned in space). |
+| `EyeClosure.kt` | `EyeClosure.update()`, `ramp()` -- closure of each eye from the network's scores | `EyeClosureTest.kt` | ✅ Covered (9 tests -- blink, wink, held wink that a dip in the score doesn't reopen, reopening, hesitation that doesn't lock the eye, far eye following the near one with the head well turned but not with it slightly turned, lost face). |
+| `LearnedExpressions.kt` | `LearnedExpressions.apply()`, `learnedTongueOut()` -- the networks' scores turned into blendshapes | `LearnedExpressionsTest.kt` | ✅ Covered (14 tests -- one puffed cheek is enough, an isolated answer triggers nothing, a gesture goes on when no new answer comes in, the stronger of the network and MediaPipe wins, the open eye doesn't follow a wink, half-closed eyes and squinting equal on both sides, smoothing slower at each step, only the intended blendshapes change, nothing comes back after a lost face, tongue seen from below with the mouth closed). |
+| `LearnedFaceTracker.kt` | `track()`, `load()`, `close()` -- reads the pixels, runs the lower-face network on its own thread | -- | ❌ Direct access to `Bitmap` and to the app's assets. The computation, the geometry and the decisions are in the four files above, pure and tested. |
 | `MouthColorAnalysis.kt` | `rgbToHsv()`, `isTongueColoredPixel()`, `tonguePixelRatio()`, `colorGateOpen()` -- stage 2 | `MouthColorAnalysisTest.kt` | ✅ Covered (18 tests, hand-derived HSV values). Mechanically functional on device but the color classifier itself is **not reliable** in practice (the threshold drifts too much session to session) -- see `TongueColorBaseline.kt` below. Functions stay pure/tested/logged, but `colorGateOpen()`/`adaptiveFired` no longer gate stage 3's triggering -- diagnostics only, computed when `TONGUE_DIAGNOSTIC_LOGGING` is on. Stage 2's thresholds were set on an earlier mouth crop and no longer hold for the current one. |
 | `TongueColorBaseline.kt` | `TongueColorBaseline.next()`, `isElevated()` -- adaptive "no tongue" reference (same principle as `AdaptiveEarFloor`) | `TongueColorBaselineTest.kt` | ✅ Covered (6 tests -- first sample, EMA drift in the normal zone, no drift in the elevated zone, `isElevated` below/above the margin). Improves discrimination over a fixed threshold without making it reliable. Same as `MouthColorAnalysis.kt` above: no longer used as a blocking filter, diagnostics only. |
-| `InferenceLoadMonitor.kt` | `InferenceLoadState.next()` (EMA), `isRunningHigh()` | `InferenceLoadMonitorTest.kt` | ✅ Covered (6 tests -- raw first sample, EMA convergence, `isRunningHigh` below/above the margin, false before the first sample). Feeds the tongue-out detection load warning. |
+| `InferenceLoadMonitor.kt` | `InferenceLoadState.next()` (EMA), `isRunningHigh()` | `InferenceLoadMonitorTest.kt` | ✅ Covered (6 tests -- raw first sample, EMA convergence, `isRunningHigh` below/above the margin, false before the first sample). Feeds the experimental detections' load warning. |
 | `TongueEmbeddingClassifier.kt` | `trainTongueClassifier()`, `TongueClassifier.score()`, `classifyTongueScore()` -- stage 3, a small linear model learned from the calibration samples | `TongueEmbeddingClassifierTest.kt` | ✅ Covered (9 tests, on synthetic embeddings -- mouth wide open with the tongue in not taken for a tongue, tongue out recognized with the mouth slightly or wide open, a phase with more samples doesn't weigh more, training refused if a phase has too few samples, if sizes differ, if a value isn't finite or if all samples are identical, `null` score if the size doesn't match, `UNDECIDED` within the margin or without a score). The risk of a false `TONGUE_OUT` with the mouth open and the tongue in is mitigated by a dedicated calibration pose (`TongueCalibrationRecordingState.kt`), the remaining residual is filtered by the injection debounce (`TongueOutInjectionGate.kt`) -- network injection active. |
 | `TongueEmbeddingHelper.kt` | `setup()`, `embed()` (GPU/CPU, `RunningMode.IMAGE`) | -- | ❌ Not testable in pure JUnit: wraps MediaPipe's native `ImageEmbedder`, same reason as `FaceLandmarkerHelper.setup()` above. |
 | `TongueCalibrationRecordingState.kt` | `tick()`, `result()` -- calibration state machine (`PREPARE_TONGUE_OUT` → `RECORDING_TONGUE_OUT` → `PREPARE_TONGUE_IN` → `RECORDING_TONGUE_IN` → `PREPARE_MOUTH_OPEN` → `RECORDING_MOUTH_OPEN` → `DONE`) | `TongueCalibrationRecordingStateTest.kt` | ✅ Covered (9 tests -- phase sequence, exact boundaries of a pause and of a recording, samples kept separately for each pose, nothing recorded during a pause or at the start of a pose (`CALIBRATION_SETTLING_FRACTION`), last sample of a pose counted, time advancing even without an embedding, no-op after `DONE`/on `IDLE`, `result()` null before `DONE` or if a pose has too few usable frames). The three poses (tongue out, tongue in, mouth wide open with the tongue in) are each preceded by a preparation pause (`DEFAULT_CALIBRATION_PREPARE_DURATION_MS`, 3000ms) to give time to get into position before recording starts. All three recordings share the same duration multiplier (`CALIBRATION_RECORDING_MULTIPLIER`), to leave time to vary the gesture. |
@@ -104,7 +110,7 @@ not covered, the precise reason is given each time rather than a plain "not test
 
 | File | Covered element | Test(s) | Status |
 |---|---|---|---|
-| `AppSettingsStore.kt`, `ConnectionSettingsStore.kt` | DataStore getters/setters (including `faceMeshOverlayEnabled`, `persistBlendshapeSelectionEnabled`, `persistedBlendshapeSelectionNames`, `debugForceGpuUnavailable`, `tongueOutDetectionEnabled`, `tongueReferencesCalibrated`, `tongueCalibrationRecordingDurationMs`, `tongueClassificationMargin`) | -- | ❌ Depend on `Context`/DataStore Preferences -- need Robolectric (with an in-memory `PreferenceDataStore`) or an instrumented test. A good candidate for a future pass: the logic (read a key, default value if absent, write) is simple but entirely uncovered today. |
+| `AppSettingsStore.kt`, `ConnectionSettingsStore.kt` | DataStore getters/setters (including `faceMeshOverlayEnabled`, `persistBlendshapeSelectionEnabled`, `persistedBlendshapeSelectionNames`, `debugForceGpuUnavailable`, `learnedExpressionsEnabled`, `eyeSmoothingLevel`, `tongueOutDetectionEnabled`, `tongueReferencesCalibrated`, `tongueCalibrationRecordingDurationMs`, `tongueClassificationMargin`) | -- | ❌ Depend on `Context`/DataStore Preferences -- need Robolectric (with an in-memory `PreferenceDataStore`) or an instrumented test. A good candidate for a future pass: the logic (read a key, default value if absent, write) is simple but entirely uncovered today. |
 | `TongueCalibrationStore.kt` | `load()`, `save()`, `clear()` -- CSV persistence of the model learned during calibration, stage 3 | `TongueCalibrationStoreTest.kt` | ✅ Covered (7 tests -- depends only on `java.io.File`, testable in pure JVM despite living in the `settings/` package, unlike `AppSettingsStore`/DataStore). A missing, truncated or older-format file reads back as "never calibrated", and a calibration made with the earlier mouth crop is deleted. `save()` formats floats with an explicit `Locale.ROOT` -- without it, under French locale, the decimal comma collides with the CSV separator and the calibration can no longer be read back after an app restart. A regression test under French locale is included. |
 | `AppLanguage.kt` | `appLanguageFromTag()` (pure tag/enum mapping) | `AppLanguageTest.kt` | ✅ Covered. Building the real `LocaleListCompat` and calling `AppCompatDelegate.setApplicationLocales()` (in `MainViewModel.setAppLanguage()`) remain untested, same limitation as the other Android-framework touch points listed in this document. |
 
@@ -129,34 +135,36 @@ not covered, the precise reason is given each time rather than a plain "not test
 
 ## Current state
 
-44 test files, all pure JVM (no device/emulator required): `RotationMathTest`,
+48 test files, all pure JVM (no device/emulator required): `RotationMathTest`,
 `DeviceMotionCompensationTest`, `TrackingTierSelectorTest`, `BlendshapeCatalogTest`,
 `FaceLandmarkerHelperTest`, `LatestFrameWorkerTest`, `FramePacingTest`, `IFacialMocapSenderTest`,
 `VmcOscSenderTest`, `LandmarkProjectionTest`, `MeshOverlayVisibilityTest`, `ThermalThrottleTest`,
 `DebugPanelUnlockTest`, `CalibrationAnomalyTest`, `BlendshapeStabilityTest`,
 `VTubeStudioProtocolTest`, `VTubeStudioConnectionStateTest`, `PendingInjectionsTest`,
-`UdpTargetWatchTest`, `UdpSendFailuresTest`, `AppLanguageTest`,
-`EyeAspectRatioTest`, `EyeBlinkCorrectionTest`, `OneEuroFilterTest`, `AdaptiveEarFloorTest`,
-`LogFormattingTest`, `BrowRaiseTest`, `MirroringTest`, `BlendshapeWeightingTest`,
-`TongueOutGateTest`, `LipLandmarksTest`, `MouthColorAnalysisTest`, `TongueColorBaselineTest`,
-`InferenceLoadMonitorTest`, `TongueEmbeddingClassifierTest`, `TongueCalibrationRecordingStateTest`,
+`UdpTargetWatchTest`, `UdpSendFailuresTest`, `AppLanguageTest`, `EyeAspectRatioTest`,
+`EyeBlinkCorrectionTest`, `OneEuroFilterTest`, `AdaptiveEarFloorTest`, `LogFormattingTest`,
+`BrowRaiseTest`, `MirroringTest`, `BlendshapeWeightingTest`, `TongueOutGateTest`,
+`LipLandmarksTest`, `MouthColorAnalysisTest`, `TongueColorBaselineTest`, `InferenceLoadMonitorTest`,
+`TongueEmbeddingClassifierTest`, `TongueCalibrationRecordingStateTest`,
 `TongueCalibrationSessionTest`, `TongueCalibrationStoreTest`, `TongueOutDisplaySmoothingTest`,
-`TongueOutInjectionGateTest`, `RotationBucketTest`, `VBridgerFormulasTest`,
-`GitHubReleaseCheckTest`, `LocalNetworkPermissionTest`. They cover the entirety of the logic
-identified as the most fragile math/formatting (rotation/calibration -- including mirror mode and
-phone rotation, direction of the top of the image given to MediaPipe, blendshape name mapping, eye
-gaze, tier selection (including its manual override), frames to analyze and rate requested from the
-camera, frame hand-off to the analysis thread, OSC message grouping, mesh screen projection, overlay
-visibility, thermal-throttling response, debug-mock-panel unlock, calibration-anomaly detection,
-VTube Studio Plugin API protocol and state machine, its ARKit-to-VBridger formula translation,
-in-app language mapping, Eye Aspect Ratio and its anti-leak/smoothing correction for blink
-reliability, generic adaptive-cutoff filter, self-adaptive per-eye "closed" EAR reference, log
+`TongueOutInjectionGateTest`, `SmallConvNetTest`, `FaceRegionsTest`, `EyeClosureTest`,
+`LearnedExpressionsTest`, `RotationBucketTest`, `VBridgerFormulasTest`, `GitHubReleaseCheckTest`,
+`LocalNetworkPermissionTest`. They cover the entirety of the logic identified as the most fragile
+math/formatting (rotation/calibration -- including mirror mode and phone rotation, direction of the
+top of the image given to MediaPipe, blendshape name mapping, eye gaze, tier selection (including
+its manual override), frames to analyze and rate requested from the camera, frame hand-off to the
+analysis thread, OSC message grouping, mesh screen projection, overlay visibility,
+thermal-throttling response, debug-mock-panel unlock, calibration-anomaly detection, VTube Studio
+Plugin API protocol and state machine, its ARKit-to-VBridger formula translation, in-app language
+mapping, Eye Aspect Ratio and its anti-leak/smoothing correction for blink reliability, generic
+adaptive-cutoff filter, self-adaptive per-eye "closed" EAR reference, log
 formatting/masking/rotation, geometric brow height, per-blendshape weights, the blendshape panel's
-cosmetic rotation bucketing, update check, Android 17 local-network permission, the tongue-out
-detection cascade -- jawOpen gate, mouth crop, color analysis, adaptive color reference,
-inference-load monitor, stage-3 classification learned from a personal three-pose calibration,
-debounce before network injection), relying on a few pure-function extractions (`internal`
-visibility) that change no behavior.
+cosmetic rotation bucketing, update check, Android 17 local-network permission, the winks, cheeks
+and tongue detection -- network computation, crops, eye closure, translation into blendshapes --,
+the tongue-out detection cascade -- jawOpen gate, mouth crop, color analysis, adaptive color
+reference, inference-load monitor, stage-3 classification learned from a personal three-pose
+calibration, debounce before network injection), relying on a few pure-function extractions
+(`internal` visibility) that change no behavior.
 
 ## Tracking mesh overlay (toggleable option)
 

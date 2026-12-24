@@ -54,6 +54,8 @@ import com.guyiome.androidmocap.tracking.isElevated
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_PREPARE_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_MS
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
+import com.guyiome.androidmocap.tracking.DEFAULT_EYE_SMOOTHING_LEVEL
+import com.guyiome.androidmocap.tracking.LearnedFaceTracker
 import com.guyiome.androidmocap.tracking.TongueEmbeddingClassification
 import com.guyiome.androidmocap.tracking.TongueOutDisplayState
 import com.guyiome.androidmocap.tracking.TongueOutInjectionState
@@ -69,7 +71,7 @@ import com.guyiome.androidmocap.tracking.isPreparation
 import com.guyiome.androidmocap.tracking.score
 import com.guyiome.androidmocap.tracking.mouthCrop
 import com.guyiome.androidmocap.tracking.mouthOpennessRatio
-import com.guyiome.androidmocap.tracking.renderMouthBitmap
+import com.guyiome.androidmocap.tracking.renderFaceCrop
 import com.guyiome.androidmocap.tracking.TongueCalibrationOutcome
 import com.guyiome.androidmocap.tracking.TongueCalibrationPhase
 import com.guyiome.androidmocap.tracking.TongueCalibrationRecordingState
@@ -97,6 +99,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -104,6 +108,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 
 /**
@@ -250,6 +255,10 @@ data class MainUiState(
     // toggle gouverne donc désormais détection ET injection ensemble, plus de distinction entre les
     // deux comme avant l'activation.
     val tongueOutDetectionEnabled: Boolean = false,
+    // Yeux, joues, langue et moue lus par nos propres réseaux (LearnedFaceTracker). Actif, il remplace la détection de langue
+    // ci-dessus, calibration comprise.
+    val learnedExpressionsEnabled: Boolean = false,
+    val eyeSmoothingLevel: Int = DEFAULT_EYE_SMOOTHING_LEVEL,
     // Étage 3 : calibration personnelle par embedding. Phase de la machine à état
     // (IDLE hors calibration), poussée dans _uiState seulement aux transitions (pas à chaque
     // frame, même discipline que calibrationAnomalyFlagged) -- voir handleTrackingResult().
@@ -410,6 +419,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val connectionSettingsStore = ConnectionSettingsStore(application)
     private val appSettingsStore = AppSettingsStore(application)
     private val tongueCalibrationStore = TongueCalibrationStore(application.filesDir)
+
+    // Construit seulement quand learnedExpressionsEnabled est actif (voir le collecteur dans init{}). @Volatile : écrit par ce
+    // collecteur, lu par le fil d'analyse.
+    @Volatile private var learnedFaceTracker: LearnedFaceTracker? = null
 
     // Étage 3 : construit seulement quand tongueOutDetectionEnabled est actif (voir le
     // collecteur dans init{}), pas de façon inconditionnelle comme faceLandmarkerHelper -- éviter
@@ -630,6 +643,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             appSettingsStore.mirrorModeEnabled.collect { enabled ->
                 _uiState.update { it.copy(mirrorModeEnabled = enabled) }
             }
+        }
+        viewModelScope.launch {
+            // distinctUntilChanged : DataStore republie tous les réglages dès que l'un d'eux change, et bouger le lissage des
+            // yeux rechargerait les réseaux à chaque cran. collectLatest : éteindre pendant le chargement l'annule.
+            appSettingsStore.learnedExpressionsEnabled.distinctUntilChanged().collectLatest { enabled ->
+                _uiState.update { it.copy(learnedExpressionsEnabled = enabled) }
+                learnedFaceTracker?.close()
+                learnedFaceTracker = null
+                if (enabled) learnedFaceTracker = loadLearnedFaceTracker()
+            }
+        }
+        viewModelScope.launch {
+            appSettingsStore.eyeSmoothingLevel.collect { level -> _uiState.update { it.copy(eyeSmoothingLevel = level) } }
         }
         viewModelScope.launch {
             appSettingsStore.tongueOutDetectionEnabled.collect { enabled ->
@@ -1025,7 +1051,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             elapsedMs,
         )
         eyeBlinkCorrectionState = nextEyeBlinkCorrectionState
-        val corrected = calibrated.copy(blendshapes = correctedBlendshapes)
+        val eyesCorrected = calibrated.copy(blendshapes = correctedBlendshapes)
+        val learned = learnedFaceTracker
+        val corrected = learned?.track(
+            image = cameraController?.peekPooledBitmap(result.timestampMs),
+            face = eyesCorrected,
+            elapsedMs = elapsedMs,
+            eyeSmoothingLevel = _uiState.value.eyeSmoothingLevel,
+        ) ?: eyesCorrected
 
         // Détection d'anomalie de calibrage (voir tracking/CalibrationAnomaly.kt) -- gardée
         // derrière isCalibrated : avant le tout premier calibrage, "proche de
@@ -1194,7 +1227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // (TongueOutInjectionGate.kt) pour filtrer le résidu d'erreurs isolées encore observé.
         // null tant que le toggle est désactivé -- "final" part alors inchangé, comme avant.
         var tongueOutValueForInjection: Float? = null
-        if (_uiState.value.tongueOutDetectionEnabled) {
+        // Les expressions apprises donnent déjà tongueOut, avec les autres blendshapes.
+        if (learned == null && _uiState.value.tongueOutDetectionEnabled) {
             val jawOpen = corrected.blendshapes.firstOrNull { it.name == "jawOpen" }?.score ?: 0f
             // Diagnostic croisé (voir kdoc de mouthOpennessRatio, LipLandmarks.kt) : mesure
             // géométrique indépendante du classifieur ML de jawOpen -- ajouté le 11 août 2026 après
@@ -1387,7 +1421,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Image de la bouche, découpée et redressée ([mouthCrop]/[renderMouthBitmap]), commune aux étages 2
+     * Image de la bouche, découpée et redressée ([mouthCrop]/[renderFaceCrop]), commune aux étages 2
      * et 3 de la cascade langue tirée. `null` si le recadrage est impossible (landmarks insuffisants,
      * visage trop loin ou bouche hors champ) ou si le bitmap du frame correspondant n'est plus
      * disponible. Glue Android non testée (accès direct à un `Bitmap`), même catégorie que le reste de
@@ -1402,7 +1436,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ): Bitmap? {
         val crop = mouthCrop(landmarks, imageWidthPx, imageHeightPx) ?: return null
         val bitmap = cameraController?.peekPooledBitmap(frameTimeMs) ?: return null
-        return renderMouthBitmap(bitmap, crop, sizePx)
+        return renderFaceCrop(bitmap, crop, sizePx)
     }
 
     /** Étage 2 : fraction de pixels "couleur langue" ([tonguePixelRatio]) dans l'image de la bouche. */
@@ -1601,6 +1635,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setTongueOutDetectionEnabled(enabled: Boolean) {
         viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setTongueOutDetectionEnabled(enabled) }
+    }
+
+    /** Yeux, joues, langue et moue lus par nos propres réseaux, voir [LearnedFaceTracker]. Persisté, effet immédiat. */
+    fun setLearnedExpressionsEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setLearnedExpressionsEnabled(enabled) }
+    }
+
+    fun setEyeSmoothingLevel(level: Int) {
+        viewModelScope.launch(Dispatchers.IO) { appSettingsStore.setEyeSmoothingLevel(level) }
+    }
+
+    /** `null` si les poids manquent ou sont illisibles : le suivi continue avec MediaPipe seul. */
+    private suspend fun loadLearnedFaceTracker(): LearnedFaceTracker? = withContext(Dispatchers.IO) {
+        try {
+            LearnedFaceTracker.load(getApplication()).also { AppLog.i(TAG, "Expressions apprises chargées") }
+        } catch (e: IOException) {
+            AppLog.e(TAG, "Expressions apprises : poids illisibles", e)
+            null
+        } catch (e: IllegalArgumentException) {
+            AppLog.e(TAG, "Expressions apprises : poids d'une autre version", e)
+            null
+        }
     }
 
     /**
@@ -2150,6 +2206,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         cameraController?.stop()
         faceLandmarkerHelper?.close()
         tongueEmbeddingHelper?.close()
+        learnedFaceTracker?.close()
         vmcSender?.close()
         iFacialMocapSender?.stopListening()
         vtubeStudioSender?.close()

@@ -404,6 +404,8 @@ fun MainScreen(
                 ExperimentalFeaturesScreen(
                     uiState = uiState,
                     onClose = { showExperimentalFeatures = false },
+                    onSetLearnedExpressionsEnabled = { enabled -> viewModel.setLearnedExpressionsEnabled(enabled) },
+                    onSetEyeSmoothingLevel = { level -> viewModel.setEyeSmoothingLevel(level) },
                     onSetTongueOutDetectionEnabled = { enabled -> viewModel.setTongueOutDetectionEnabled(enabled) },
                     onOpenTongueCalibration = { showTongueCalibration = true },
                 )
@@ -439,6 +441,7 @@ fun MainScreen(
                     weights = uiState.blendshapeWeights,
                     onSetWeight = { name, weight -> viewModel.setBlendshapeWeight(name, weight) },
                     onResetWeights = { viewModel.resetBlendshapeWeights() },
+                    learnedExpressionsEnabled = uiState.learnedExpressionsEnabled,
                     onClose = { showBlendshapes = false },
                 )
             }

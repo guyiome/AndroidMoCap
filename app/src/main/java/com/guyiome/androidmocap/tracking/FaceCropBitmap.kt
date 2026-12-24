@@ -16,7 +16,7 @@ internal const val MOUTH_BITMAP_SIZE_PX = 224
  * Glue Android non testée en JVM (accès direct à un `Bitmap`) -- toute la géométrie est dans
  * [mouthCrop], pure et testée.
  */
-internal fun renderMouthBitmap(source: Bitmap, crop: MouthCrop, sizePx: Int = MOUTH_BITMAP_SIZE_PX): Bitmap {
+internal fun renderFaceCrop(source: Bitmap, crop: FaceCrop, sizePx: Int = MOUTH_BITMAP_SIZE_PX): Bitmap {
     val size = sizePx.toFloat()
     val matrix = Matrix().apply {
         // Trois points suffisent à une transformation affine (rotation + échelle + translation).

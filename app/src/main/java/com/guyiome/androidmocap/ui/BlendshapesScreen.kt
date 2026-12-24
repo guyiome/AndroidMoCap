@@ -45,6 +45,7 @@ import com.guyiome.androidmocap.tracking.BLENDSHAPE_WEIGHT_MAX
 import com.guyiome.androidmocap.tracking.BLENDSHAPE_WEIGHT_MIN
 import com.guyiome.androidmocap.tracking.BlendshapeCatalog
 import com.guyiome.androidmocap.tracking.BlendshapeCategory
+import com.guyiome.androidmocap.tracking.LEARNED_RELIABLE_BLENDSHAPES
 
 /**
  * Libellé affiché pour une catégorie -- [BlendshapeCategory.label] reste la valeur technique/de
@@ -89,8 +90,10 @@ fun BlendshapesScreen(
     weights: Map<String, Float>,
     onSetWeight: (String, Float) -> Unit,
     onResetWeights: () -> Unit,
+    learnedExpressionsEnabled: Boolean,
     onClose: () -> Unit,
 ) {
+    val unreliable = BlendshapeCatalog.unreliable - if (learnedExpressionsEnabled) LEARNED_RELIABLE_BLENDSHAPES else emptySet()
     var query by remember { mutableStateOf("") }
     var expandedCategories by remember { mutableStateOf(setOf<BlendshapeCategory>()) }
     var showResetWeightsConfirmation by remember { mutableStateOf(false) }
@@ -203,6 +206,7 @@ fun BlendshapesScreen(
                             names.forEach { name ->
                                 BlendshapeSelectionRow(
                                     name = name,
+                                    unreliable = name in unreliable,
                                     checked = name in selectedNames,
                                     onToggle = { onToggle(name) },
                                     weight = weights[name] ?: BLENDSHAPE_WEIGHT_DEFAULT,
@@ -218,6 +222,7 @@ fun BlendshapesScreen(
                     matches.forEach { name ->
                         BlendshapeSelectionRow(
                             name = name,
+                            unreliable = name in unreliable,
                             checked = name in selectedNames,
                             onToggle = { onToggle(name) },
                             weight = weights[name] ?: BLENDSHAPE_WEIGHT_DEFAULT,
@@ -239,6 +244,7 @@ fun BlendshapesScreen(
 @Composable
 private fun BlendshapeSelectionRow(
     name: String,
+    unreliable: Boolean,
     checked: Boolean,
     onToggle: () -> Unit,
     weight: Float,
@@ -253,9 +259,10 @@ private fun BlendshapeSelectionRow(
             Spacer(Modifier.width(4.dp))
             Text(name, color = Color.White)
             // Avertissement discret, compact (petite icône, pas de texte) pour les blendshapes
-            // connus pour être peu fiables chez MediaPipe -- voir BlendshapeCatalog.unreliable.
-            // Purement informatif : n'empêche pas la sélection.
-            if (name in BlendshapeCatalog.unreliable) {
+            // connus pour être peu fiables chez MediaPipe -- voir BlendshapeCatalog.unreliable --, sauf
+            // ceux que les expressions apprises lisent à sa place. Purement informatif : n'empêche pas
+            // la sélection.
+            if (unreliable) {
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.Filled.WarningAmber,

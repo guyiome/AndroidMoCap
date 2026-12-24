@@ -96,21 +96,22 @@ fun MainHud(
             )
 
             // Débit réduit pour cause de chauffe (voir MainViewModel.startThermalPolling) et/ou
-            // appareil qui peine sur la détection de langue tirée --
+            // appareil qui peine sur une détection expérimentale (langue tirée, expressions apprises) --
             // même icône pour les deux causes (souvent corrélées), couplée sur ce petit indicateur
             // déjà existant plutôt que sur un avertissement séparé plein écran (ancien
             // TonguePerformanceWarning, jugé trop imposant par l'utilisateur, retiré). Cliquable
-            // uniquement pour la cause langue tirée (amène au réglage pour la désactiver) -- rien
+            // uniquement pour la détection expérimentale (amène au réglage pour la désactiver) -- rien
             // à régler côté chauffe, ça se résorbe tout seul. Purement informatif sinon, comme le
             // reste de ce bandeau.
-            val tongueStrain = uiState.tongueOutDetectionEnabled && uiState.inferenceRunningHigh
-            if (uiState.isThermalThrottling || tongueStrain) {
+            val experimentalStrain =
+                (uiState.tongueOutDetectionEnabled || uiState.learnedExpressionsEnabled) && uiState.inferenceRunningHigh
+            if (uiState.isThermalThrottling || experimentalStrain) {
                 Spacer(Modifier.width(18.dp))
-                IconButton(onClick = onOpenExperimental, enabled = tongueStrain, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onOpenExperimental, enabled = experimentalStrain, modifier = Modifier.size(28.dp)) {
                     Icon(
                         imageVector = Icons.Filled.WarningAmber,
-                        contentDescription = if (tongueStrain) {
-                            stringResource(R.string.cd_tongue_performance_warning)
+                        contentDescription = if (experimentalStrain) {
+                            stringResource(R.string.cd_experimental_performance_warning)
                         } else {
                             stringResource(R.string.cd_thermal_throttling)
                         },
