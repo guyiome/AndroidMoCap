@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 
 /**
  * Couvre [SmallConvNet] avec les vrais poids livrés dans l'app : le calcul en Kotlin doit rendre ce que rend PyTorch, qui les a
- * appris. Réponses attendues calculées par PyTorch le 24 décembre 2026 sur des images fabriquées par une formule ([pattern]) :
+ * appris. Réponses attendues calculées par PyTorch les 24 et 25 décembre 2026 sur des images fabriquées par une formule ([pattern]) :
  * aucune photo de visage dans le dépôt. ⚠️ À recalculer si les poids changent.
  */
 class SmallConvNetTest {
@@ -27,7 +27,7 @@ class SmallConvNetTest {
     @Test
     fun `reseau des yeux -- memes reponses que PyTorch`() {
         val net = eyeNet(weights("learned_eyes.bin"))
-        mapOf(7 to 0.45536f, 50 to 0.46411f).forEach { (stripe, expected) ->
+        mapOf(7 to 0.51461f, 50 to 0.46446f).forEach { (stripe, expected) ->
             val image = pattern(32 * 32, stripe).also { SmallConvNet.normalize(it, channels = 1) }
             assertEquals(expected, net.run(image, floatArrayOf(0.2f, 0.1f, -0.3f, 0.4f)).single(), delta)
         }
