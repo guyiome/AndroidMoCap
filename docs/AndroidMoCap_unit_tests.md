@@ -43,6 +43,7 @@ not covered, the precise reason is given each time rather than a plain "not test
 | `FaceCropBitmap.kt` | `renderFaceCrop()` -- cuts out a square aligned with the face and straightens it, nose up | -- | ❌ Direct access to `android.graphics.Bitmap/Canvas/Matrix` -- same limitation as `CameraController.kt` below. All the geometry is in `FaceFrame.kt`, pure and tested. |
 | `SmallConvNet.kt` | `run()`, `normalize()` -- the experimental detection's small networks, computed in plain Kotlin | `SmallConvNetTest.kt` | ✅ Covered (5 tests -- with the weights shipped in the app, both networks give the same answers as PyTorch, which trained them; the images come from a formula, there is no photo of a face in the repository; weights of another size are refused; normalization ignores a change of light, channel by channel, and doesn't turn a plain image into noise). The expected answers have to be recomputed whenever the weights change. |
 | `FaceRegions.kt` | `faceRegions()`, `seenAngles()` -- squares read by the networks, angle at which the camera sees the face | `FaceRegionsTest.kt` | ✅ Covered (6 tests -- each eye whole in its own square, the lower half of the face from under the eyes to under the chin, in portrait, in both landscapes, upside down and with the head tilted; `null` without a usable face; sign and value of the angles on a head turned in space). |
+| `JawOpen.kt` | `jawOpenFromLips()`, `correctJawOpen()` -- mouth opening read from the gap between the lips | `JawOpenTest.kt` | ✅ Covered (7 tests -- closed lips -> 0, opening up to the maximum, same value with the head turned, tilted, lying in the image, near or far, only `jawOpen` changes, no landmarks -> unchanged) |
 | `EyeClosure.kt` | `EyeClosure.update()`, `ramp()` -- closure of each eye from the network's scores | `EyeClosureTest.kt` | ✅ Covered (9 tests -- blink, wink, held wink that a dip in the score doesn't reopen, reopening, hesitation that doesn't lock the eye, far eye following the near one with the head well turned but not with it slightly turned, lost face). |
 | `LearnedExpressions.kt` | `LearnedExpressions.apply()`, `learnedTongueOut()` -- the networks' scores turned into blendshapes | `LearnedExpressionsTest.kt` | ✅ Covered (14 tests -- one puffed cheek is enough, an isolated answer triggers nothing, a gesture goes on when no new answer comes in, the stronger of the network and MediaPipe wins, the open eye doesn't follow a wink, half-closed eyes and squinting equal on both sides, smoothing slower at each step, only the intended blendshapes change, nothing comes back after a lost face, tongue seen from below with the mouth closed). |
 | `LearnedFaceTracker.kt` | `track()`, `load()`, `close()` -- reads the pixels, runs the lower-face network on its own thread | -- | ❌ Direct access to `Bitmap` and to the app's assets. The computation, the geometry and the decisions are in the four files above, pure and tested. |
@@ -135,7 +136,7 @@ not covered, the precise reason is given each time rather than a plain "not test
 
 ## Current state
 
-48 test files, all pure JVM (no device/emulator required): `RotationMathTest`,
+49 test files, all pure JVM (no device/emulator required): `RotationMathTest`,
 `DeviceMotionCompensationTest`, `TrackingTierSelectorTest`, `BlendshapeCatalogTest`,
 `FaceLandmarkerHelperTest`, `LatestFrameWorkerTest`, `FramePacingTest`, `IFacialMocapSenderTest`,
 `VmcOscSenderTest`, `LandmarkProjectionTest`, `MeshOverlayVisibilityTest`, `ThermalThrottleTest`,
@@ -148,16 +149,16 @@ not covered, the precise reason is given each time rather than a plain "not test
 `TongueEmbeddingClassifierTest`, `TongueCalibrationRecordingStateTest`,
 `TongueCalibrationSessionTest`, `TongueCalibrationStoreTest`, `TongueOutDisplaySmoothingTest`,
 `TongueOutInjectionGateTest`, `SmallConvNetTest`, `FaceRegionsTest`, `EyeClosureTest`,
-`LearnedExpressionsTest`, `RotationBucketTest`, `VBridgerFormulasTest`, `GitHubReleaseCheckTest`,
-`LocalNetworkPermissionTest`. They cover the entirety of the logic identified as the most fragile
-math/formatting (rotation/calibration -- including mirror mode and phone rotation, direction of the
-top of the image given to MediaPipe, blendshape name mapping, eye gaze, tier selection (including
-its manual override), frames to analyze and rate requested from the camera, frame hand-off to the
-analysis thread, OSC message grouping, mesh screen projection, overlay visibility,
-thermal-throttling response, debug-mock-panel unlock, calibration-anomaly detection, VTube Studio
-Plugin API protocol and state machine, its ARKit-to-VBridger formula translation, in-app language
-mapping, Eye Aspect Ratio and its anti-leak/smoothing correction for blink reliability, generic
-adaptive-cutoff filter, self-adaptive per-eye "closed" EAR reference, log
+`JawOpenTest`, `LearnedExpressionsTest`, `RotationBucketTest`, `VBridgerFormulasTest`,
+`GitHubReleaseCheckTest`, `LocalNetworkPermissionTest`. They cover the entirety of the logic
+identified as the most fragile math/formatting (rotation/calibration -- including mirror mode and
+phone rotation, direction of the top of the image given to MediaPipe, blendshape name mapping, eye
+gaze, tier selection (including its manual override), frames to analyze and rate requested from the
+camera, frame hand-off to the analysis thread, OSC message grouping, mesh screen projection, overlay
+visibility, thermal-throttling response, debug-mock-panel unlock, calibration-anomaly detection,
+VTube Studio Plugin API protocol and state machine, its ARKit-to-VBridger formula translation,
+in-app language mapping, Eye Aspect Ratio and its anti-leak/smoothing correction for blink
+reliability, generic adaptive-cutoff filter, self-adaptive per-eye "closed" EAR reference, log
 formatting/masking/rotation, geometric brow height, per-blendshape weights, the blendshape panel's
 cosmetic rotation bucketing, update check, Android 17 local-network permission, the winks, cheeks
 and tongue detection -- network computation, crops, eye closure, translation into blendshapes --,

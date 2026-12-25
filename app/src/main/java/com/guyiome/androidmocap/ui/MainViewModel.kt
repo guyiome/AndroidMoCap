@@ -48,6 +48,7 @@ import com.guyiome.androidmocap.tracking.FaceLandmarkerHelper
 import com.guyiome.androidmocap.tracking.browRaiseRatioFromLandmarks
 import com.guyiome.androidmocap.tracking.colorGateOpen
 import com.guyiome.androidmocap.tracking.correctEyeBlinkScores
+import com.guyiome.androidmocap.tracking.correctJawOpen
 import com.guyiome.androidmocap.tracking.InferenceLoadState
 import com.guyiome.androidmocap.tracking.isRunningHigh
 import com.guyiome.androidmocap.tracking.isElevated
@@ -1059,6 +1060,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             elapsedMs = elapsedMs,
             eyeSmoothingLevel = _uiState.value.eyeSmoothingLevel,
         ) ?: eyesCorrected
+        // À part de « corrected » : les deux détections de la langue sont réglées sur le jawOpen de MediaPipe.
+        val lipsCorrected = correctJawOpen(corrected)
 
         // Détection d'anomalie de calibrage (voir tracking/CalibrationAnomaly.kt) -- gardée
         // derrière isCalibrated : avant le tout premier calibrage, "proche de
@@ -1083,9 +1086,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Mode miroir : mirrore ensemble tête + blendshapes gauche/droite + regard par
         // œil, appliqué après la correction EAR, jamais avant (EAR travaille sur l'identité
         // anatomique réelle des landmarks, indépendante de ce réglage). Activé par défaut (voir
-        // AppSettingsStore.mirrorModeEnabled) -- désactiver ce réglage envoie "corrected" tel quel,
+        // AppSettingsStore.mirrorModeEnabled) -- désactiver ce réglage envoie "lipsCorrected" tel quel,
         // sortie native/anatomique.
-        val mirrored = if (_uiState.value.mirrorModeEnabled) mirrorFaceTrackingResult(corrected) else corrected
+        val mirrored = if (_uiState.value.mirrorModeEnabled) mirrorFaceTrackingResult(lipsCorrected) else lipsCorrected
 
         // Poids par blendshape : appliqué en tout dernier, après le mode miroir --
         // c'est un réglage sur ce qui est effectivement affiché/envoyé (les noms tels que

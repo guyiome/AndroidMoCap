@@ -74,6 +74,15 @@ since a reference measured face-on doesn't hold at other camera angles. When the
 cheeks and tongue detection is on (§7), it replaces part of the blendshapes right after this
 correction.
 
+**Mouth opening**: MediaPipe's blendshape model only gets flat points, and loses `jawOpen` as the
+head turns: with the mouth wide open, 57% face-on but 15% between 30 and 50°. It also opens a closed
+mouth, with puffed cheeks or a face lying on its side in the image. `tracking/JawOpen.kt` reads it
+from the gap between the lips instead, relative to the size of the face (`FaceFrame.scale`): turning
+the head narrows widths, not heights. Measured on 25 Dec 2026 with four cameras filming the same
+instant: 0.79 agreement with the face-on view, against 0.68. Known limit: a toothy smile counts as a
+slight opening. It is applied last, before mirror mode, since both tongue detections are tuned on
+MediaPipe's own `jawOpen`.
+
 The calibration button (`MainHud`) turns red if a drift in the calibrated pose is detected (face at
 rest but pose not returning close to zero, or a loss of face detection followed by redetection) --
 purely informational, never an automatic action, only resolved by an explicit new calibration. Pure,

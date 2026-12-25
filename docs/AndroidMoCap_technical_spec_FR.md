@@ -77,6 +77,15 @@ mesuré face caméra ne tient pas à d'autres angles de prise de vue. Quand la d
 des clins d'œil, des joues et de la langue est active (§7), elle remplace une partie des blendshapes
 juste après cette correction.
 
+**Ouverture de la bouche** : le modèle d'expressions de MediaPipe ne reçoit que des points à plat, et
+perd `jawOpen` quand la tête tourne : bouche grande ouverte, 57 % de face mais 15 % entre 30 et 50°.
+Il ouvre aussi une bouche fermée, joues gonflées ou visage couché dans l'image. `tracking/JawOpen.kt`
+la lit plutôt sur l'écart entre les lèvres, rapporté à la taille du visage (`FaceFrame.scale`) :
+tourner la tête resserre les largeurs, pas les hauteurs. Mesuré le 25 décembre 2026 avec quatre
+caméras filmant le même instant : accord de 0,79 avec la vue de face, contre 0,68. Limite connue : un
+sourire à pleines dents compte comme une légère ouverture. Appliqué en dernier, avant le mode miroir,
+car les deux détections de la langue sont réglées sur le `jawOpen` de MediaPipe.
+
 Le bouton de calibrage (`MainHud`) se teinte en rouge si une dérive de la pose calibrée est détectée
 (visage au repos mais pose qui ne revient pas près de zéro, ou perte de détection du visage puis
 redétection) -- purement informatif, jamais d'action automatique, se résout uniquement par un
