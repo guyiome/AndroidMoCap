@@ -83,6 +83,13 @@ instant: 0.79 agreement with the face-on view, against 0.68. Known limit: a toot
 slight opening. It is applied last, before mirror mode, since both tongue detections are tuned on
 MediaPipe's own `jawOpen`.
 
+**Resting face**: a relaxed face is never zero for MediaPipe, nor the same on both sides: it always
+sees the left eye more shut and more squinted, even in a mirrored picture. During the last two seconds
+of the recentering countdown, `tracking/RestingFace.kt` measures every blendshape (the middle value
+over 30 frames, so a blink doesn't count), then removes it from what is sent, gaze excepted. Kept in
+memory only, like the neutral pose. The automatic calibration on the first pose doesn't measure it:
+the user may be talking.
+
 The calibration button (`MainHud`) turns red if a drift in the calibrated pose is detected (face at
 rest but pose not returning close to zero, or a loss of face detection followed by redetection) --
 purely informational, never an automatic action, only resolved by an explicit new calibration. Pure,
@@ -332,12 +339,17 @@ answer is used on a later frame, so that tracking isn't held up. Measured on 24 
 per frame on a ROG Phone II, 3 ms on a RedMagic 11 Pro, and 20 to 32% of one CPU core.
 
 `tracking/LearnedExpressions.kt` turns these answers into blendshapes, after the blink correction
-(§2) and before mirror mode. A closed eye stays closed until the network is sure it has reopened,
-and past 30° of head rotation the far eye gradually follows the near one, half hidden by the nose
-(`tracking/EyeClosure.kt`). For the lower half of the face, the median of the last three answers
+(§2) and before mirror mode. `tracking/EyeClosure.kt` decides when an eye shuts. Both lids move
+together until one eye shut beside one wide open has lasted long enough to be a wink. Face-on, an eye
+only shuts if MediaPipe sees a sign of it too; from 20 to 28° of head rotation the network decides
+alone, since MediaPipe misses winks there; beyond, the eye nearest the camera has to show a sign. The
+further the head turns, rises or drops, the surer the network has to be: a missed blink is better than
+an eye shut by mistake. Past 30° the far eye, half hidden by the nose, gradually follows the near one.
+What the network and MediaPipe answer with the eyes open, which depends on the light and the camera,
+is measured over the first second, then at each recentering. For the lower half of the face, the median of the last three answers
 filters out isolated frames. Half-closed eyes and squinting still come from MediaPipe, with the same
-value on both sides. The networks learned from poses filmed by four synchronized cameras, on a
-**single face**: hence the "experimental" label, until they have been checked on others. While this
+value on both sides. The networks learned from poses filmed by four synchronized cameras, the
+eyes' one also from darkened and blurred copies of them, on a **single face**: hence the "experimental" label, until they have been checked on others. While this
 detection is on, the one below isn't used.
 
 **Tongue-out detection** -- application-level mitigation for `tongueOut`, built outside the mesh: a

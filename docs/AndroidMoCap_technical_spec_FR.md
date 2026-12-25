@@ -86,6 +86,14 @@ caméras filmant le même instant : accord de 0,79 avec la vue de face, contre 0
 sourire à pleines dents compte comme une légère ouverture. Appliqué en dernier, avant le mode miroir,
 car les deux détections de la langue sont réglées sur le `jawOpen` de MediaPipe.
 
+**Visage au repos** : un visage détendu ne vaut jamais zéro pour MediaPipe, ni la même chose des deux
+côtés : il voit toujours l'œil gauche plus fermé et plus plissé, même dans une image en miroir.
+Pendant les deux dernières secondes du compte à rebours de la mise à zéro, `tracking/RestingFace.kt`
+mesure chaque blendshape (la valeur du milieu sur 30 images, donc un clignement ne compte pas), puis
+le retire de ce qui est envoyé, regard excepté. Gardé en mémoire seulement, comme la pose neutre. Le
+calibrage automatique sur la première pose ne le mesure pas : l'utilisateur est peut-être en train de
+parler.
+
 Le bouton de calibrage (`MainHud`) se teinte en rouge si une dérive de la pose calibrée est détectée
 (visage au repos mais pose qui ne revient pas près de zéro, ou perte de détection du visage puis
 redétection) -- purement informatif, jamais d'action automatique, se résout uniquement par un
@@ -351,12 +359,19 @@ plus par image sur un ROG Phone II, 3 ms sur un RedMagic 11 Pro, et 20 à 32 % d
 processeur.
 
 `tracking/LearnedExpressions.kt` traduit ces réponses en blendshapes, après la correction du
-clignement (§2) et avant le mode miroir. Un œil fermé le reste tant que le réseau n'est pas sûr
-qu'il s'est rouvert, et au-delà de 30° de rotation de tête l'œil le plus loin, à moitié caché par le
-nez, suit progressivement l'autre (`tracking/EyeClosure.kt`). Pour le bas du visage, la valeur du
+clignement (§2) et avant le mode miroir. `tracking/EyeClosure.kt` décide quand un œil se ferme. Les
+deux paupières bougent ensemble tant qu'un œil fermé à côté d'un œil grand ouvert n'a pas duré assez
+pour être un clin d'œil. De face, un œil ne se ferme que si MediaPipe en voit aussi un signe ; de 20 à
+28° de rotation de tête le réseau décide seul, car MediaPipe y rate des clins d'œil ; au-delà, il faut
+un signe sur l'œil le plus proche de la caméra. Plus la tête tourne, se lève ou se baisse, plus le
+réseau doit être sûr : mieux vaut un clignement perdu qu'un œil fermé à tort. Au-delà de 30°, l'œil le
+plus loin, à moitié caché par le nez, suit progressivement l'autre. Ce que rendent le réseau et
+MediaPipe yeux ouverts, qui dépend de la lumière et de la caméra, est mesuré pendant la première
+seconde, puis à chaque mise à zéro. Pour le bas du visage, la valeur du
 milieu des trois dernières réponses écarte les images isolées. Les paupières mi-closes et le
 plissement viennent toujours de MediaPipe, avec la même valeur des deux côtés. Les réseaux ont
-appris sur des poses filmées par quatre caméras synchronisées, sur un **seul visage** : d'où le
+appris sur des poses filmées par quatre caméras synchronisées, celui des yeux aussi sur des copies
+assombries et floutées, sur un **seul visage** : d'où le
 classement en "expérimental", tant qu'ils n'ont pas été vérifiés sur d'autres. Quand cette détection
 est active, celle qui suit n'est pas utilisée.
 

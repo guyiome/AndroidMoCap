@@ -1,47 +1,129 @@
 package com.guyiome.androidmocap.tracking
 
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** 0 sous [low], 1 au-dessus de [high], progressif entre les deux. */
 internal fun ramp(value: Float, low: Float, high: Float): Float = ((value - low) / (high - low)).coerceIn(0f, 1f)
 
 private const val OPEN_BELOW = 0.3f
-private const val CLOSED_ABOVE = 0.8f
+private const val CLOSED_ABOVE = 0.55f
 
-/** Sous ce score, un oeil bien fermé est considéré comme rouvert. */
-private const val REOPENED_BELOW = 0.25f
+/** Au-delà de cet écart entre les deux yeux, ce peut être un clin d'oeil. */
+private const val APART = 0.4f
 
-private const val FAR_EYE_FOLLOWS_FROM = 30f
-private const val FAR_EYE_FOLLOWS_FULLY = 42f
+/** Ce que doit cumuler un clin d'oeil : des secondes, multipliées par l'écart et par l'assurance que l'autre oeil est ouvert. */
+private const val WINK_BUILDS_UP_TO = 0.08f
+private const val WINK_ENDS_BELOW = 0.25f
+private const val OTHER_EYE_SHUTS_ABOVE = 0.5f
+
+/** Ce qui s'ajoute au score demandé, tête très tournée, levée ou baissée. */
+private const val STRICTER_AT_EXTREMES = 0.5f
+
+/** Images récentes où chercher le signe de MediaPipe, et dont on garde la valeur du milieu. */
+private const val RECENT_FRAMES = 3
+
+/** Au-delà, les images sont trop espacées : la valeur du milieu mangerait un clignement. */
+private const val MAX_MEDIAN_INTERVAL_MS = 45L
 
 /**
  * Fermeture de chaque oeil, de 0 à 1, d'après les scores du réseau des yeux.
  *
- * - **Un oeil bien fermé le reste** tant que le réseau n'est pas sûr qu'il s'est rouvert. Bouche ouverte, son score baisse et a
- *   des creux : mesuré le 24 décembre 2026, un clin d'oeil tenu lâchait 27 fois par minute, 4 avec cette règle.
- * - **Tête très tournée, l'oeil le plus loin suit l'autre** : le nez ou la monture le cache à moitié. Pas avant 30°, sinon un
- *   clin d'oeil tête tournée disparaît.
+ * - **Les deux paupières bougent ensemble**, tant qu'un oeil fermé à côté d'un oeil grand ouvert n'a pas duré assez pour être un
+ *   clin d'oeil. Jugés un par un, l'un des deux se fermait seul à tort 19 fois par minute ; 3 ainsi.
+ * - **MediaPipe doit être d'accord.** De face il voit bien les paupières : chaque oeil demande un signe de sa part. De 20 à 28°, il
+ *   rate trop de clins d'oeil, le réseau décide seul. Au-delà, il faut un signe sur l'oeil le plus proche de la caméra.
+ * - **Plus la tête tourne, se lève ou se baisse, plus le réseau doit être sûr** : mieux vaut un clignement perdu qu'un oeil fermé à
+ *   tort. Très tournée, l'oeil le plus loin suit l'autre : le nez ou la monture le cache à moitié.
+ *
+ * Réglé le 25 décembre 2026 sur une webcam que le réseau n'avait jamais vue, images assombries et floutées comme le soir, tête
+ * tournée de 35 à 60° : yeux ouverts pris pour fermés 12,7 -> 3,9 %, contre un vrai clignement sur quatre perdu. De face, rien de
+ * perdu. ⚠️ Réglé avec les poids actuels de `learned_eyes.bin` : à revoir s'ils changent.
  */
 internal class EyeClosure {
-    private var leftShut = false
-    private var rightShut = false
+    private var winkSum = 0f
+    private var winkingEye = 0
+    private var shut = false
+    private val recentScores = ArrayDeque<Pair<Float, Float>>()
+    private val recentBlinks = ArrayDeque<Pair<Float, Float>>()
 
     fun reset() {
-        leftShut = false
-        rightShut = false
+        winkSum = 0f
+        winkingEye = 0
+        shut = false
+        recentScores.clear()
+        recentBlinks.clear()
     }
 
-    /** Rend (gauche, droit). [yaw] : voir [SeenAngles]. */
-    fun update(left: Float, right: Float, yaw: Float): Pair<Float, Float> {
-        leftShut = left > if (leftShut) REOPENED_BELOW else CLOSED_ABOVE
-        rightShut = right > if (rightShut) REOPENED_BELOW else CLOSED_ABOVE
-        val leftClosed = if (leftShut) 1f else ramp(left, OPEN_BELOW, CLOSED_ABOVE)
-        val rightClosed = if (rightShut) 1f else ramp(right, OPEN_BELOW, CLOSED_ABOVE)
-        val follow = ramp(abs(yaw), FAR_EYE_FOLLOWS_FROM, FAR_EYE_FOLLOWS_FULLY)
-        return if (yaw > 0f) {
-            leftClosed + (rightClosed - leftClosed) * follow to rightClosed
-        } else {
-            leftClosed to rightClosed + (leftClosed - rightClosed) * follow
-        }
+    /**
+     * Rend (gauche, droit). [left], [right] : scores du réseau. [blinkLeft], [blinkRight] : `eyeBlink` de MediaPipe, sans sa valeur
+     * au repos. [yaw] : voir [SeenAngles]. [pitchFromUsual] : écart à la hauteur habituelle de la tête, en degrés.
+     */
+    fun update(
+        left: Float,
+        right: Float,
+        blinkLeft: Float,
+        blinkRight: Float,
+        yaw: Float,
+        pitchFromUsual: Float,
+        elapsedMs: Long,
+    ): Pair<Float, Float> {
+        recentBlinks.keepLast(blinkLeft to blinkRight)
+        val signLeft = recentBlinks.maxOf { it.first }
+        val signRight = recentBlinks.maxOf { it.second }
+
+        val turned = abs(yaw)
+        val extreme = max(ramp(turned, 22f, 40f), ramp(abs(pitchFromUsual), 10f, 22f)) * STRICTER_AT_EXTREMES
+        val networkAlone = ramp(turned, 10f, 20f)
+        val nearSign = if (yaw > 0f) signRight else signLeft
+        val nearEyeAgrees = 1f - ramp(turned, 28f, 36f) * (1f - ramp(nearSign, 0.02f, 0.07f))
+        fun trusted(score: Float, sign: Float) =
+            max(0f, (score - extreme) / (1f - extreme)) * max(networkAlone, ramp(sign, 0.03f, 0.1f)) * nearEyeAgrees
+
+        recentScores.keepLast(trusted(left, signLeft) to trusted(right, signRight))
+        val steady = recentScores.size == RECENT_FRAMES && elapsedMs < MAX_MEDIAN_INTERVAL_MS
+        val scores = if (steady) recentScores.map { it.first }.middle() to recentScores.map { it.second }.middle() else recentScores.last()
+        return lids(scores.first, scores.second, yaw, elapsedMs / 1000f)
     }
+
+    private fun lids(leftScore: Float, rightScore: Float, yaw: Float, seconds: Float): Pair<Float, Float> {
+        val surelyOpen = 1f - ramp(min(leftScore, rightScore), 0.03f, 0.1f)
+        val follow = ramp(abs(yaw), 30f, 42f)
+        val left = if (yaw > 0f) leftScore + (rightScore - leftScore) * follow else leftScore
+        val right = if (yaw > 0f) rightScore else rightScore + (leftScore - rightScore) * follow
+        val gap = left - right
+
+        val winking = if (winkingEye > 0) left else right
+        val other = if (winkingEye > 0) right else left
+        if (winkingEye != 0 && (winking < WINK_ENDS_BELOW || other > OTHER_EYE_SHUTS_ABOVE)) {
+            winkingEye = 0
+            winkSum = 0f
+        }
+        if (winkingEye == 0) {
+            winkSum = when {
+                abs(gap) <= APART -> if (winkSum > 0f) max(0f, winkSum - seconds) else min(0f, winkSum + seconds)
+                winkSum * gap < 0f -> gap * seconds * max(0.3f, surelyOpen)
+                else -> winkSum + gap * seconds * max(0.3f, surelyOpen)
+            }
+            if (abs(winkSum) >= WINK_BUILDS_UP_TO) winkingEye = if (winkSum > 0f) 1 else -1
+        }
+        if (winkingEye != 0) {
+            shut = true
+            return if (winkingEye > 0) 1f to ramp(right, 0.3f, 0.8f) else ramp(left, 0.3f, 0.8f) to 1f
+        }
+
+        // Pas un clin d'oeil, ou pas encore : un oeil sûrement ouvert garde l'autre ouvert.
+        val both = (left + right) / 2f * if (abs(gap) > APART) 1f - surelyOpen else 1f
+        shut = both > if (shut) OPEN_BELOW else CLOSED_ABOVE
+        val closed = if (shut) 1f else ramp(both, OPEN_BELOW, CLOSED_ABOVE)
+        return closed to closed
+    }
+
+    private fun ArrayDeque<Pair<Float, Float>>.keepLast(value: Pair<Float, Float>) {
+        addLast(value)
+        if (size > RECENT_FRAMES) removeFirst()
+    }
+
+    private fun List<Float>.middle() = sorted()[size / 2]
 }

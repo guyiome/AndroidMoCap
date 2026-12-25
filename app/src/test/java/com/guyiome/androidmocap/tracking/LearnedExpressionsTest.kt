@@ -27,10 +27,14 @@ class LearnedExpressionsTest {
         blendshapes: List<BlendshapeScore> = shapes(),
         seen: SeenAngles = SeenAngles.FACING,
         smoothing: Int = DEFAULT_EYE_SMOOTHING_LEVEL,
+        // MediaPipe voit un signe dès que l'oeil est fermé, sauf mention contraire.
+        blinkLeft: Float = if (leftEye > 0.5f) 0.6f else 0.05f,
+        blinkRight: Float = if (rightEye > 0.5f) 0.6f else 0.05f,
     ): Map<String, Float> {
         var result = emptyList<BlendshapeScore>()
         repeat(frames) {
-            result = expressions.apply(LearnedFaceScores(leftEye, rightEye, mouth), blendshapes, seen, 33L, smoothing)
+            val scores = LearnedFaceScores(leftEye, rightEye, blinkLeft, blinkRight, mouth)
+            result = expressions.apply(scores, blendshapes, seen, 33L, smoothing)
         }
         return result.associate { it.name to it.score }
     }
@@ -97,22 +101,32 @@ class LearnedExpressionsTest {
     fun `lissage -- plus le cran est haut, plus l'oeil est lent, et il se ferme plus vite qu'il ne s'ouvre`() {
         val closing = (1..EYE_SMOOTHING_MS.size).map { level ->
             expressions.reset()
-            hold(1, leftEye = 1f, smoothing = level).getValue("eyeBlinkLeft")
+            hold(1, leftEye = 1f, rightEye = 1f, smoothing = level).getValue("eyeBlinkLeft")
         }
         assertEquals("de plus en plus lent", closing.sortedDescending(), closing)
         assertEquals("tous differents", closing.size, closing.distinct().size)
 
         expressions.reset()
-        hold(30, leftEye = 1f)
+        hold(20, leftEye = 1f, rightEye = 1f)
+        // La valeur du milieu de trois images : l'oeil commence à s'ouvrir à la deuxième.
+        hold(1)
         val opened = 1f - hold(1).getValue("eyeBlinkLeft")
         assertTrue("ouvert de $opened, ferme de ${closing[1]} en une image", closing[1] > opened)
     }
 
     @Test
     fun `lissage -- un cran inconnu prend le plus proche`() {
-        val highest = hold(1, leftEye = 1f, smoothing = EYE_SMOOTHING_MS.size)
+        val highest = hold(1, leftEye = 1f, rightEye = 1f, smoothing = EYE_SMOOTHING_MS.size)
         expressions.reset()
-        assertEquals(highest, hold(1, leftEye = 1f, smoothing = 99))
+        assertEquals(highest, hold(1, leftEye = 1f, rightEye = 1f, smoothing = 99))
+    }
+
+    @Test
+    fun `mise a zero -- un reseau qui repond trop fort les yeux ouverts est ramene a zero`() {
+        val dim = 0.4f
+        hold(REST_FRAMES, leftEye = dim, rightEye = dim, blinkLeft = 0.3f, blinkRight = 0.3f)
+        assertEquals("ouverts", 0f, hold(20, leftEye = dim, rightEye = dim, blinkLeft = 0.3f, blinkRight = 0.3f).getValue("eyeBlinkLeft"), delta)
+        assertEquals("fermes", 1f, hold(20, leftEye = 0.95f, rightEye = 0.95f, blinkLeft = 0.8f, blinkRight = 0.8f).getValue("eyeBlinkLeft"), delta)
     }
 
     @Test

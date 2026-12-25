@@ -71,6 +71,8 @@ visual feedback.
 
 Manual calibration of the neutral pose, triggered on demand from the main bar, with a 5-second
 countdown before capture -- gives the user time to return to a neutral expression facing the camera.
+The relaxed face is measured during the last two seconds, then removed from the expressions sent: the
+avatar is relaxed when the user is, the same on both sides, even if one eye is naturally less open.
 
 **Calibration anomaly detection**: the calibration button turns red if the head pose appears to have
 drifted since the last calibration (face at rest but pose not returning close to zero, or a loss of

@@ -15,7 +15,17 @@ internal enum class LearnedGesture {
  * Scores bruts des réseaux, de 0 à 1. [mouth] suit l'ordre de [LearnedGesture] ; `null` quand rien de neuf n'est arrivé depuis
  * l'image précédente, le bas du visage étant lu sur un autre fil.
  */
-internal class LearnedFaceScores(val leftEye: Float, val rightEye: Float, val mouth: FloatArray?)
+internal class LearnedFaceScores(
+    val leftEye: Float,
+    val rightEye: Float,
+    /** `eyeBlink` de MediaPipe, tel que le réseau l'a reçu. */
+    val blinkLeft: Float,
+    val blinkRight: Float,
+    val mouth: FloatArray?,
+)
+
+/** En attendant la première mesure : réseau gauche et droit, `eyeBlink` gauche et droit, hauteur de la tête en degrés. */
+private val USUAL_EYE_REST = floatArrayOf(0f, 0f, 0.05f, 0.05f, 5f)
 
 /** Lissage des yeux par cran, en millisecondes. */
 internal val EYE_SMOOTHING_MS = listOf(25f, 45f, 70f, 100f, 140f)
@@ -40,12 +50,18 @@ internal val LEARNED_RELIABLE_BLENDSHAPES = setOf("cheekPuff", "tongueOut")
  */
 internal class LearnedExpressions {
     private val eyes = EyeClosure()
+
+    /** Yeux ouverts : ce que rendent le réseau et MediaPipe, et la hauteur de la tête. Dépend de la lumière et de la caméra. */
+    private val eyeRest = RestMeter(USUAL_EYE_REST.size).apply { start() }
     private var leftEye = 0f
     private var rightEye = 0f
     private val mouth = FloatArray(LearnedGesture.entries.size)
     private val target = FloatArray(LearnedGesture.entries.size)
     private var previous = FloatArray(LearnedGesture.entries.size)
     private var beforePrevious = FloatArray(LearnedGesture.entries.size)
+
+    /** À la « Mise à zéro », et une première fois de lui-même. */
+    fun measureRest() = eyeRest.start()
 
     /** Visage perdu : rien ne doit rester figé, ni ressurgir à son retour. */
     fun reset() {
@@ -67,7 +83,17 @@ internal class LearnedExpressions {
         fun score(name: String) = raw[name] ?: 0f
         val elapsed = elapsedMs.coerceIn(1L, 200L).toFloat()
 
-        val (left, right) = eyes.update(scores.leftEye, scores.rightEye, seen.yaw)
+        eyeRest.observe(floatArrayOf(scores.leftEye, scores.rightEye, scores.blinkLeft, scores.blinkRight, seen.pitch))
+        val (restLeft, restRight, restBlinkLeft, restBlinkRight, usualPitch) = eyeRest.rest ?: USUAL_EYE_REST
+        val (left, right) = eyes.update(
+            left = withoutRest(scores.leftEye, restLeft),
+            right = withoutRest(scores.rightEye, restRight),
+            blinkLeft = withoutRest(scores.blinkLeft, restBlinkLeft),
+            blinkRight = withoutRest(scores.blinkRight, restBlinkRight),
+            yaw = seen.yaw,
+            pitchFromUsual = seen.pitch - usualPitch,
+            elapsedMs = elapsed.toLong(),
+        )
         val eyeMs = EYE_SMOOTHING_MS[(eyeSmoothingLevel - 1).coerceIn(EYE_SMOOTHING_MS.indices)]
         leftEye = smoothEye(leftEye, left, elapsed, eyeMs)
         rightEye = smoothEye(rightEye, right, elapsed, eyeMs)

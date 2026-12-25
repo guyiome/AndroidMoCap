@@ -77,7 +77,9 @@ l'avatar affiché côté PC qui sert de retour visuel.
 
 Calibrage manuel de la pose neutre, déclenché à la demande depuis le bandeau principal, avec un
 compte à rebours de 5 secondes avant capture -- laisse le temps à l'utilisateur de reprendre une
-expression neutre face à la caméra.
+expression neutre face à la caméra. Le visage détendu est mesuré pendant les deux dernières secondes,
+puis retiré des expressions envoyées : l'avatar est détendu quand l'utilisateur l'est, pareil des deux
+côtés, même si un œil est naturellement moins ouvert.
 
 **Détection d'anomalie de calibrage** : le bouton de calibrage se teinte en rouge si la pose de
 tête semble avoir dérivé depuis le dernier calibrage (visage au repos mais pose qui ne revient pas
