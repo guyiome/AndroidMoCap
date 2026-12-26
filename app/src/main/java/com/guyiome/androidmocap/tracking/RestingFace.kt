@@ -6,7 +6,7 @@ internal const val REST_FRAMES = 30
 /** Au-delà, ce n'est plus un visage au repos : retirer davantage effacerait l'expression. */
 private const val MAX_REST = 0.5f
 
-/** Le regard dépend de ce qu'on regarde, pas du visage : pas de repos à retirer. */
+/** Le regard a deux sens, il se recentre au lieu de repartir de zéro. */
 private const val GAZE_PREFIX = "eyeLook"
 
 /** [value] sans ce qu'il vaut au repos, toujours de 0 à 1. */
@@ -54,10 +54,14 @@ internal class RestMeter(private val count: Int) {
  * Un visage détendu ne vaut jamais zéro pour MediaPipe, ni la même chose des deux côtés : il voit toujours l'oeil gauche plus fermé
  * et plus plissé, même dans une image en miroir (`eyeSquint` 43 contre 28, dont 8 de sa part et 6 du visage filmé, mesuré le
  * 25 décembre 2026).
+ *
+ * Le regard droit devant devient le centre : des lunettes, un reflet de lampe ou une caméra décalée le déplacent en permanence (4° sur
+ * une C920, le 26 décembre 2026).
  */
 internal class RestingFace {
     private var names = emptyList<String>()
     private var meter = RestMeter(0)
+    private val straightAhead = RestMeter(4)
     @Volatile private var requested = false
 
     /** À appeler visage détendu, regard droit devant. */
@@ -75,11 +79,16 @@ internal class RestingFace {
         if (requested) {
             requested = false
             meter.start()
+            straightAhead.start()
         }
+        val gaze = gazeOf(blendshapes)
         meter.observe(FloatArray(blendshapes.size) { blendshapes[it].score })
+        straightAhead.observe(gaze)
         val rest = meter.rest ?: return blendshapes
-        return blendshapes.mapIndexed { i, shape ->
+        val rested = blendshapes.mapIndexed { i, shape ->
             if (shape.name.startsWith(GAZE_PREFIX)) shape else shape.copy(score = withoutRest(shape.score, rest[i]))
         }
+        val center = straightAhead.rest ?: return rested
+        return withGaze(rested, FloatArray(gaze.size) { gaze[it] - center[it].coerceIn(-MAX_REST, MAX_REST) })
     }
 }

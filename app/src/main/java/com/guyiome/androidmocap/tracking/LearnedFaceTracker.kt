@@ -69,7 +69,14 @@ internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArr
         }
         val scores = image?.takeIf { face.faceDetected }?.let { read(it, measured, face) } ?: return face
         return face.copy(
-            blendshapes = expressions.apply(scores, face.blendshapes, face.seenAngles, elapsedMs, eyeSmoothingLevel),
+            blendshapes = expressions.apply(
+                scores = scores,
+                blendshapes = face.blendshapes,
+                seen = face.seenAngles,
+                lipGap = lipGap(face.faceLandmarks, face.imageWidthPx, face.imageHeightPx) ?: 1f,
+                elapsedMs = elapsedMs,
+                eyeSmoothingLevel = eyeSmoothingLevel,
+            ),
         )
     }
 

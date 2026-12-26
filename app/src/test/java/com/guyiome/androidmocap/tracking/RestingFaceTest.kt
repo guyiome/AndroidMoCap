@@ -53,10 +53,20 @@ class RestingFaceTest {
     }
 
     @Test
-    fun `le regard n'est jamais touche`() {
+    fun `le regard droit devant devient le centre, dans les deux sens`() {
         face.measure()
-        show(REST_FRAMES, "eyeLookDownLeft" to 0.4f)
-        assertEquals(0.4f, show(1, "eyeLookDownLeft" to 0.4f).getValue("eyeLookDownLeft"), 0f)
+        show(REST_FRAMES, "eyeLookUpLeft" to 0f, "eyeLookDownLeft" to 0.4f)
+        val center = show(1, "eyeLookUpLeft" to 0f, "eyeLookDownLeft" to 0.4f)
+        assertEquals(0f, center.getValue("eyeLookUpLeft"), delta)
+        assertEquals(0f, center.getValue("eyeLookDownLeft"), delta)
+        assertEquals(0.3f, show(1, "eyeLookUpLeft" to 0f, "eyeLookDownLeft" to 0.1f).getValue("eyeLookUpLeft"), delta)
+    }
+
+    @Test
+    fun `un regard tres de cote pendant la mesure n'est recentre qu'a moitie`() {
+        face.measure()
+        show(REST_FRAMES, "eyeLookOutLeft" to 0.9f, "eyeLookInLeft" to 0f)
+        assertEquals(0.4f, show(1, "eyeLookOutLeft" to 0.9f, "eyeLookInLeft" to 0f).getValue("eyeLookOutLeft"), delta)
     }
 
     @Test

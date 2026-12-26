@@ -4,6 +4,13 @@ package com.guyiome.androidmocap.tracking
 private const val CLOSED_LIPS_GAP = 0.015f
 private const val JAW_OPEN_PER_GAP = 2.06f
 
+/** Écart des lèvres rapporté à la taille du visage, `null` sans visage. */
+internal fun lipGap(landmarks: List<Pair<Float, Float>>, imageWidthPx: Int, imageHeightPx: Int): Float? {
+    val frame = faceFrame(landmarks, imageWidthPx, imageHeightPx) ?: return null
+    val toPx = pixelMapper(landmarks, imageWidthPx, imageHeightPx)
+    return distance(toPx(LipLandmarkIndices.UPPER_LIP_INNER), toPx(LipLandmarkIndices.LOWER_LIP_INNER)) / frame.scale
+}
+
 /**
  * `jawOpen` lu sur l'écart entre les lèvres, rapporté à la taille du visage, à la place de celui de MediaPipe.
  *
@@ -17,9 +24,7 @@ private const val JAW_OPEN_PER_GAP = 2.06f
  * `null` si les landmarks manquent.
  */
 internal fun jawOpenFromLips(landmarks: List<Pair<Float, Float>>, imageWidthPx: Int, imageHeightPx: Int): Float? {
-    val frame = faceFrame(landmarks, imageWidthPx, imageHeightPx) ?: return null
-    val toPx = pixelMapper(landmarks, imageWidthPx, imageHeightPx)
-    val gap = distance(toPx(LipLandmarkIndices.UPPER_LIP_INNER), toPx(LipLandmarkIndices.LOWER_LIP_INNER)) / frame.scale
+    val gap = lipGap(landmarks, imageWidthPx, imageHeightPx) ?: return null
     return ((gap - CLOSED_LIPS_GAP) * JAW_OPEN_PER_GAP).coerceIn(0f, 1f)
 }
 

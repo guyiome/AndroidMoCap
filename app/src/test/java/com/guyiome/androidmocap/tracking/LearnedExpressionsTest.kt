@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Couvre [LearnedExpressions] et [learnedTongueOut] -- purs, testables en JVM. Une image toutes les 33 ms. */
+/** Couvre [LearnedExpressions] -- pur, testable en JVM. Une image toutes les 33 ms. */
 class LearnedExpressionsTest {
 
     private val delta = 0.01f
@@ -30,11 +30,12 @@ class LearnedExpressionsTest {
         // MediaPipe voit un signe dès que l'oeil est fermé, sauf mention contraire.
         blinkLeft: Float = if (leftEye > 0.5f) 0.6f else 0.05f,
         blinkRight: Float = if (rightEye > 0.5f) 0.6f else 0.05f,
+        lipGap: Float = 0.2f,
     ): Map<String, Float> {
         var result = emptyList<BlendshapeScore>()
         repeat(frames) {
             val scores = LearnedFaceScores(leftEye, rightEye, blinkLeft, blinkRight, mouth)
-            result = expressions.apply(scores, blendshapes, seen, 33L, smoothing)
+            result = expressions.apply(scores, blendshapes, seen, lipGap, 33L, smoothing)
         }
         return result.associate { it.name to it.score }
     }
@@ -54,16 +55,16 @@ class LearnedExpressionsTest {
     @Test
     fun `une reponse isolee ne declenche rien, deux de suite si`() {
         hold(5)
-        val out = gestures(LearnedGesture.TONGUE_OUT to 1f)
-        assertEquals(0f, hold(1, out).getValue("tongueOut"), 0f)
-        assertEquals(0f, hold(5).getValue("tongueOut"), 0f)
-        val tongue = hold(2, out).getValue("tongueOut")
-        assertTrue("langue a $tongue", tongue > 0.3f)
+        val out = gestures(LearnedGesture.LEFT_CHEEK to 1f)
+        assertEquals(0f, hold(1, out).getValue("cheekPuff"), 0f)
+        assertEquals(0f, hold(5).getValue("cheekPuff"), 0f)
+        val cheek = hold(2, out).getValue("cheekPuff")
+        assertTrue("joue a $cheek", cheek > 0.3f)
     }
 
     @Test
     fun `sans nouvelle reponse pour la bouche, le geste en cours continue`() {
-        hold(4, gestures(LearnedGesture.TONGUE_OUT to 1f))
+        hold(10, gestures(LearnedGesture.TONGUE_OUT to 1f))
         assertEquals(1f, hold(30, mouth = null).getValue("tongueOut"), delta)
     }
 
@@ -149,25 +150,26 @@ class LearnedExpressionsTest {
     }
 
     @Test
+    fun `un clin d'oeil ne fait pas loucher`() {
+        hold(20)
+        val away = listOf("eyeLookInLeft", "eyeLookOutRight", "eyeLookDownLeft", "eyeLookDownRight")
+        val shown = hold(30, leftEye = 1f, blendshapes = shapes(*away.map { it to 0.4f }.toTypedArray()))
+        assertEquals(1f, shown.getValue("eyeBlinkLeft"), delta)
+        away.forEach { assertEquals(it, 0f, shown.getValue(it), delta) }
+    }
+
+    @Test
+    fun `levres fermees, la langue demande un reseau vraiment sur`() {
+        val likely = gestures(LearnedGesture.TONGUE_OUT to 0.85f)
+        assertEquals(0f, hold(30, likely, lipGap = 0.01f).getValue("tongueOut"), 0f)
+        assertEquals(1f, hold(30, likely).getValue("tongueOut"), delta)
+    }
+
+    @Test
     fun `visage perdu -- rien ne ressurgit a son retour`() {
         hold(30, FloatArray(LearnedGesture.entries.size) { 1f }, leftEye = 1f, rightEye = 1f)
         expressions.reset()
         val back = hold(1, mouth = null)
         listOf("eyeBlinkLeft", "eyeBlinkRight", "cheekPuff", "mouthPucker", "tongueOut").forEach { assertEquals(it, 0f, back.getValue(it), 0f) }
-    }
-
-    @Test
-    fun `langue vue de face ou d'en haut -- la bouche ouverte ou fermee ne change rien`() {
-        listOf(0f, 0.5f).forEach { jawOpen ->
-            assertEquals(1f, learnedTongueOut(0.8f, jawOpen, seenPitch = 7f), delta)
-            assertEquals(0.5f, learnedTongueOut(0.55f, jawOpen, seenPitch = 0f), delta)
-        }
-    }
-
-    @Test
-    fun `langue vue d'en dessous, bouche fermee -- il faut une reponse franche`() {
-        assertEquals(0f, learnedTongueOut(0.75f, jawOpen = 0.01f, seenPitch = -13f), delta)
-        assertEquals(1f, learnedTongueOut(0.99f, jawOpen = 0.01f, seenPitch = -13f), delta)
-        assertEquals("bouche ouverte, comme d'habitude", 1f, learnedTongueOut(0.8f, jawOpen = 0.3f, seenPitch = -13f), delta)
     }
 }

@@ -49,6 +49,7 @@ import com.guyiome.androidmocap.tracking.browRaiseRatioFromLandmarks
 import com.guyiome.androidmocap.tracking.colorGateOpen
 import com.guyiome.androidmocap.tracking.correctEyeBlinkScores
 import com.guyiome.androidmocap.tracking.correctJawOpen
+import com.guyiome.androidmocap.tracking.withGazeAngles
 import com.guyiome.androidmocap.tracking.InferenceLoadState
 import com.guyiome.androidmocap.tracking.isRunningHigh
 import com.guyiome.androidmocap.tracking.isElevated
@@ -1068,7 +1069,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             eyeSmoothingLevel = _uiState.value.eyeSmoothingLevel,
         ) ?: rested
         // À part de « corrected » : les deux détections de la langue sont réglées sur le jawOpen de MediaPipe.
-        val lipsCorrected = correctJawOpen(corrected)
+        val lipsCorrected = withGazeAngles(correctJawOpen(corrected))
 
         // Détection d'anomalie de calibrage (voir tracking/CalibrationAnomaly.kt) -- gardée
         // derrière isCalibrated : avant le tout premier calibrage, "proche de
