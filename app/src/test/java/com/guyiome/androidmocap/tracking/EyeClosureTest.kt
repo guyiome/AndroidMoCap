@@ -97,9 +97,14 @@ class EyeClosureTest {
     }
 
     @Test
-    fun `de face, le reseau seul ne ferme pas un oeil que MediaPipe voit ouvert`() {
+    fun `de face, le reseau seul ne ferme pas un oeil que MediaPipe voit ouvert, sauf s'il est vraiment sur`() {
+        show(5, 0.02f, 0.02f, signLeft = 0f, signRight = 0f)
         assertLids(0f, 0f, show(10, 0.9f, 0.9f, signLeft = 0.01f, signRight = 0.01f))
-        assertLids(0f, 0f, show(10, 0.9f, 0.02f, signLeft = 0.01f, signRight = 0.01f))
+        assertLids(0f, 0f, show(10, 0.58f, 0.02f, signLeft = 0f, signRight = 0f))
+        assertLids(0f, 0f, show(10, 0.9f, 0.35f, signLeft = 0f, signRight = 0f))
+        eyes.reset()
+        assertLids(0f, 0f, show(4, 0.95f, 0.02f, signLeft = 0f, signRight = 0f))
+        assertLids(1f, 0f, show(6, 0.95f, 0.02f, signLeft = 0f, signRight = 0f))
     }
 
     @Test

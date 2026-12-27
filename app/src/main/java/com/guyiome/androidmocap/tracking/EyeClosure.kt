@@ -18,6 +18,10 @@ private const val WINK_BUILDS_UP_TO = 0.08f
 private const val WINK_ENDS_BELOW = 0.25f
 private const val OTHER_EYE_SHUTS_ABOVE = 0.5f
 
+/** Sans aucun signe de MediaPipe, un clin d'oeil met deux fois plus longtemps à se montrer. */
+private const val UNSEEN_WINK_PACE = 0.5f
+private const val UNSEEN_BELOW = 0.05f
+
 /** Ce qui s'ajoute au score demandé, tête très tournée, levée ou baissée. */
 private const val STRICTER_AT_EXTREMES = 0.5f
 
@@ -53,7 +57,9 @@ private const val MAX_MEDIAN_INTERVAL_MS = 45L
  * - **Un clignement passe tout de suite.** Il ne dure que deux ou trois images : attendre la valeur du milieu en perdait un sur dix et
  *   étouffait les autres. Les deux yeux fermés à la fois n'ont pas à attendre, et restent fermés un court instant. À l'arrivée,
  *   l'avatar ferme alors vraiment les yeux 3 fois sur 4, au lieu de 4 sur 10 (244 clignements en direct, 27 décembre 2026).
- * - **MediaPipe doit être d'accord.** De face il voit bien les paupières : chaque oeil demande un signe de sa part. De 20 à 28°, il
+ * - **MediaPipe doit être d'accord.** De face il voit bien les paupières : chaque oeil demande un signe de sa part,
+ *   sauf un clin d'oeil dont le réseau est vraiment sûr : vu d'en dessous, MediaPipe en ratait la moitié (41 et 59 % de justes sur un
+ *   téléphone posé sous l'écran, 84 et 80 % ainsi, sans faux clin d'oeil de plus). De 20 à 28°, il
  *   rate trop de clins d'oeil, le réseau décide seul. Au-delà, il faut un signe sur l'oeil le plus proche de la caméra.
  * - **Plus la tête tourne, se lève ou se baisse, plus le réseau doit être sûr** : mieux vaut un clignement perdu qu'un oeil fermé à
  *   tort. Très tournée, l'oeil le plus loin suit l'autre : le nez ou la monture le cache à moitié.
@@ -106,15 +112,18 @@ internal class EyeClosure {
         val networkAlone = ramp(turned, 10f, 20f)
         val nearSign = if (yaw > 0f) signRight else signLeft
         val nearEyeAgrees = 1f - ramp(turned, 28f, 36f) * (1f - ramp(nearSign, 0.02f, 0.07f))
-        fun trusted(score: Float, sign: Float) =
-            max(0f, (score - extreme) / (1f - extreme)) * max(networkAlone, ramp(sign, 0.03f, 0.1f)) * nearEyeAgrees
+        val surelyLeft = surelyWinks(left, right)
+        val surelyRight = surelyWinks(right, left)
+        fun trusted(score: Float, sign: Float, surely: Float) =
+            max(0f, (score - extreme) / (1f - extreme)) * maxOf(networkAlone, ramp(sign, 0.03f, 0.1f), surely) * nearEyeAgrees
 
-        recentScores.keepLast(trusted(left, signLeft) to trusted(right, signRight))
+        recentScores.keepLast(trusted(left, signLeft, surelyLeft) to trusted(right, signRight, surelyRight))
         val sudden = suddenBlink(min(left, right), blinkLeft, blinkRight, yaw, elapsedMs)
         if (blinks(sudden, elapsedMs)) return 1f to 1f
         val steady = recentScores.size == RECENT_FRAMES && elapsedMs < MAX_MEDIAN_INTERVAL_MS
         val scores = if (steady) recentScores.map { it.first }.middle() to recentScores.map { it.second }.middle() else recentScores.last()
-        return lids(scores.first, scores.second, yaw, elapsedMs / 1000f)
+        val unseen = max(surelyLeft, surelyRight) > 0.5f && max(signLeft, signRight) < UNSEEN_BELOW
+        return lids(scores.first, scores.second, yaw, elapsedMs / 1000f, if (unseen) UNSEEN_WINK_PACE else 1f)
     }
 
     /** Vrai du début d'un clignement jusqu'à [BLINK_LASTS_MS] ; ensuite, les yeux suivent de nouveau les scores. */
@@ -140,7 +149,10 @@ internal class EyeClosure {
             abs(blinkLeft - blinkRight) < SUDDEN_ALIKE && bothScores > NETWORK_HESITATES_ABOVE && abs(yaw) < SUDDEN_MAX_YAW
     }
 
-    private fun lids(leftScore: Float, rightScore: Float, yaw: Float, seconds: Float): Pair<Float, Float> {
+    /** Un oeil nettement fermé, l'autre grand ouvert. */
+    private fun surelyWinks(score: Float, other: Float) = ramp(score, 0.6f, 0.8f) * (1f - ramp(other, 0.2f, 0.3f))
+
+    private fun lids(leftScore: Float, rightScore: Float, yaw: Float, seconds: Float, winkPace: Float): Pair<Float, Float> {
         val surelyOpen = 1f - ramp(min(leftScore, rightScore), 0.03f, 0.1f)
         val follow = ramp(abs(yaw), 30f, 42f)
         val left = if (yaw > 0f) leftScore + (rightScore - leftScore) * follow else leftScore
@@ -156,8 +168,8 @@ internal class EyeClosure {
         if (winkingEye == 0) {
             winkSum = when {
                 abs(gap) <= APART -> if (winkSum > 0f) max(0f, winkSum - seconds) else min(0f, winkSum + seconds)
-                winkSum * gap < 0f -> gap * seconds * max(0.3f, surelyOpen)
-                else -> winkSum + gap * seconds * max(0.3f, surelyOpen)
+                winkSum * gap < 0f -> gap * seconds * max(0.3f, surelyOpen) * winkPace
+                else -> winkSum + gap * seconds * max(0.3f, surelyOpen) * winkPace
             }
             if (abs(winkSum) >= WINK_BUILDS_UP_TO) winkingEye = if (winkSum > 0f) 1 else -1
         }

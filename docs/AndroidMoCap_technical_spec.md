@@ -349,7 +349,7 @@ gaze stays MediaPipe's.
 (§2) and before mirror mode. `tracking/EyeClosure.kt` decides when an eye shuts. A blink of both
 eyes shows at once and lasts at least 120 ms, so that an app that smooths the lids again has time to
 shut them; in a dark room, the network may only hesitate if MediaPipe sees both lids drop at once. Otherwise both lids move together until one eye shut beside one wide open has lasted long enough to be a wink. Face-on, an eye
-only shuts if MediaPipe sees a sign of it too; from 20 to 28° of head rotation the network decides
+only shuts if MediaPipe sees a sign of it too, unless the network is very sure of a wink (seen from below, MediaPipe missed half of them); from 20 to 28° of head rotation the network decides
 alone, since MediaPipe misses winks there; beyond, the eye nearest the camera has to show a sign. The
 further the head turns, rises or drops, the surer the network has to be: a missed blink is better than
 an eye shut by mistake. Past 30° the far eye, half hidden by the nose, gradually follows the near one.
