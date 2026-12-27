@@ -31,10 +31,11 @@ class LearnedExpressionsTest {
         blinkLeft: Float = if (leftEye > 0.5f) 0.6f else 0.05f,
         blinkRight: Float = if (rightEye > 0.5f) 0.6f else 0.05f,
         lipGap: Float = 0.2f,
+        gaze: FloatArray? = null,
     ): Map<String, Float> {
         var result = emptyList<BlendshapeScore>()
         repeat(frames) {
-            val scores = LearnedFaceScores(leftEye, rightEye, blinkLeft, blinkRight, mouth)
+            val scores = LearnedFaceScores(leftEye, rightEye, blinkLeft, blinkRight, mouth, gaze)
             result = expressions.apply(scores, blendshapes, seen, lipGap, 33L, smoothing)
         }
         return result.associate { it.name to it.score }
@@ -156,6 +157,21 @@ class LearnedExpressionsTest {
         val shown = hold(30, leftEye = 1f, blendshapes = shapes(*away.map { it to 0.4f }.toTypedArray()))
         assertEquals(1f, shown.getValue("eyeBlinkLeft"), delta)
         away.forEach { assertEquals(it, 0f, shown.getValue(it), delta) }
+    }
+
+    @Test
+    fun `le regard appris remplace celui de MediaPipe, et la mise a zero le recentre`() {
+        val measured = shapes("eyeLookInLeft" to 0.5f, "eyeLookOutRight" to 0.5f)
+        val seen = hold(30, blendshapes = measured, gaze = floatArrayOf(0.3f, -0.2f))
+        mapOf(
+            "eyeLookOutLeft" to 0.3f, "eyeLookInRight" to 0.3f, "eyeLookDownLeft" to 0.2f, "eyeLookDownRight" to 0.2f, "eyeLookUpLeft" to 0f,
+        ).forEach { (name, expected) -> assertEquals(name, expected, seen.getValue(name), delta) }
+
+        expressions.measureRest()
+        hold(REST_FRAMES, blendshapes = measured, gaze = floatArrayOf(0.3f, -0.2f))
+        val centered = hold(30, blendshapes = measured, gaze = floatArrayOf(0.4f, -0.2f))
+        assertEquals(0.1f, centered.getValue("eyeLookOutLeft"), delta)
+        assertEquals(0f, centered.getValue("eyeLookDownLeft"), delta)
     }
 
     @Test

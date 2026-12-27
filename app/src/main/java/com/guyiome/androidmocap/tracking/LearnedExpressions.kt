@@ -22,6 +22,8 @@ internal class LearnedFaceScores(
     val blinkLeft: Float,
     val blinkRight: Float,
     val mouth: FloatArray?,
+    /** Regard lu par [LearnedGazeNet] : vers la gauche de la personne, puis vers le haut, 1 pour 30°. `null` : garder MediaPipe. */
+    val gaze: FloatArray? = null,
 )
 
 /** En attendant la première mesure : réseau gauche et droit, `eyeBlink` gauche et droit, hauteur de la tête en degrés. */
@@ -34,6 +36,7 @@ internal const val DEFAULT_EYE_SMOOTHING_LEVEL = 2
 /** Un oeil se ferme plus vite qu'il ne s'ouvre, comme en vrai : même bien lissé, un clignement bref ne se perd pas. */
 private const val EYE_CLOSING_SPEEDUP = 0.6f
 private const val MOUTH_SMOOTHING_MS = 70f
+private const val GAZE_SMOOTHING_MS = 50f
 
 /** Part laissée aux gestes que MediaPipe voit aussi : son propre score reste maître de l'intensité maximale. */
 private const val SHARED_GESTURE_GAIN = 0.8f
@@ -55,6 +58,10 @@ internal class LearnedExpressions {
 
     /** Yeux ouverts : ce que rendent le réseau et MediaPipe, et la hauteur de la tête. Dépend de la lumière et de la caméra. */
     private val eyeRest = RestMeter(USUAL_EYE_REST.size).apply { start() }
+
+    /** Regard droit devant, mesuré seulement à la « Mise à zéro » : ailleurs, rien ne dit où la personne regarde. */
+    private val straightAhead = RestMeter(2)
+    private var gaze: FloatArray? = null
     private var leftEye = 0f
     private var rightEye = 0f
     private val mouth = FloatArray(LearnedGesture.entries.size)
@@ -64,12 +71,16 @@ internal class LearnedExpressions {
     private var sinceMouthMs = 0L
 
     /** À la « Mise à zéro », et une première fois de lui-même. */
-    fun measureRest() = eyeRest.start()
+    fun measureRest() {
+        eyeRest.start()
+        straightAhead.start()
+    }
 
     /** Visage perdu : rien ne doit rester figé, ni ressurgir à son retour. */
     fun reset() {
         eyes.reset()
         winkGaze.reset()
+        gaze = null
         tongue.reset()
         sinceMouthMs = 0L
         leftEye = 0f
@@ -136,9 +147,19 @@ internal class LearnedExpressions {
             "mouthRight" to shared(score("mouthRight"), LearnedGesture.MOUTH_RIGHT),
             "mouthRollLower" to shared(score("mouthRollLower"), LearnedGesture.LIP_ROLL),
         )
-        val gaze = winkGaze.update(gazeOf(blendshapes), blinkLeft - blinkRight, seenLeft - seenRight, elapsed.toLong())
+        val gaze = winkGaze.update(scores.gaze?.let { steady(it, elapsed) } ?: gazeOf(blendshapes), blinkLeft - blinkRight, seenLeft - seenRight, elapsed.toLong())
         return withGaze(blendshapes.map { shape -> replaced[shape.name]?.let { shape.copy(score = it) } ?: shape }, gaze) +
             BlendshapeScore("tongueOut", gesture(LearnedGesture.TONGUE_OUT))
+    }
+
+    /** Le regard appris, lissé et recentré, pour les deux yeux à la fois. */
+    private fun steady(seen: FloatArray, elapsedMs: Float): FloatArray {
+        straightAhead.observe(seen)
+        val before = gaze ?: seen
+        val now = FloatArray(2) { smooth(before[it], seen[it], elapsedMs, GAZE_SMOOTHING_MS) }
+        gaze = now
+        val center = straightAhead.rest
+        return FloatArray(4) { i -> now[i % 2] - (center?.get(i % 2) ?: 0f) }
     }
 
     /** Valeur du milieu sur les trois dernières réponses : une image isolée ne déclenche rien. */
