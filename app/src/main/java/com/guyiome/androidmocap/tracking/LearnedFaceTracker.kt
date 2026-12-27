@@ -38,8 +38,9 @@ private const val SLOW_MOUTH_MS = 10f
  *
  * Glue Android, non testée en JVM : le calcul est dans [SmallConvNet], la géométrie dans [faceRegions].
  */
-internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArray) {
+internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArray, gazeWeights: FloatArray?) {
     private val eyeNet = eyeNet(eyeWeights)
+    private val gazeNet = gazeWeights?.let { LearnedGazeNet(it) }
     private val mouthNet = mouthNet(mouthWeights)
     private val mouthThread = Executors.newSingleThreadExecutor()
     private val mouthBusy = AtomicBoolean(false)
@@ -48,37 +49,59 @@ internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArr
     private var skipMouth = false
     private val expressions = LearnedExpressions()
 
+    /** Depuis n'importe quel fil, voir [LearnedExpressions.measureRest]. */
+    fun measureRest() = expressions.measureRest()
+
     /**
-     * Sur le fil d'analyse. [face] : blendshapes déjà corrigés ([correctEyeBlinkScores]), avant le mode miroir. Rendu tel quel
-     * sans visage, ou sans [image] (déjà recyclée).
+     * Sur le fil d'analyse. [measured] : blendshapes déjà corrigés ([correctEyeBlinkScores]), ceux sur lesquels les réseaux ont
+     * appris. [face] : les mêmes sans le visage au repos ([RestingFace]), avant le mode miroir. Rendu tel quel sans visage, ou sans
+     * [image] (déjà recyclée).
      */
-    fun track(image: Bitmap?, face: FaceTrackingResult, elapsedMs: Long, eyeSmoothingLevel: Int): FaceTrackingResult {
+    fun track(
+        image: Bitmap?,
+        measured: List<BlendshapeScore>,
+        face: FaceTrackingResult,
+        elapsedMs: Long,
+        eyeSmoothingLevel: Int,
+    ): FaceTrackingResult {
         if (!face.faceDetected) {
             expressions.reset()
             mouthScores.set(null)
         }
-        val scores = image?.takeIf { face.faceDetected }?.let { read(it, face) } ?: return face
+        val scores = image?.takeIf { face.faceDetected }?.let { read(it, measured, face) } ?: return face
         return face.copy(
-            blendshapes = expressions.apply(scores, face.blendshapes, face.seenAngles, elapsedMs, eyeSmoothingLevel),
+            blendshapes = expressions.apply(
+                scores = scores,
+                blendshapes = face.blendshapes,
+                seen = face.seenAngles,
+                lipGap = lipGap(face.faceLandmarks, face.imageWidthPx, face.imageHeightPx) ?: 1f,
+                elapsedMs = elapsedMs,
+                eyeSmoothingLevel = eyeSmoothingLevel,
+            ),
         )
     }
 
-    private fun read(image: Bitmap, face: FaceTrackingResult): LearnedFaceScores? {
+    private fun read(image: Bitmap, measured: List<BlendshapeScore>, face: FaceTrackingResult): LearnedFaceScores? {
         val regions = faceRegions(face.faceLandmarks, face.imageWidthPx, face.imageHeightPx) ?: return null
-        val blinkLeft = face.blendshapes.firstOrNull { it.name == "eyeBlinkLeft" }?.score ?: 0f
-        val blinkRight = face.blendshapes.firstOrNull { it.name == "eyeBlinkRight" }?.score ?: 0f
+        val blinkLeft = measured.firstOrNull { it.name == "eyeBlinkLeft" }?.score ?: 0f
+        val blinkRight = measured.firstOrNull { it.name == "eyeBlinkRight" }?.score ?: 0f
         val yaw = face.seenAngles.yaw / 45f
         val pitch = face.seenAngles.pitch / 30f
         // Un seul réseau pour les deux yeux : le gauche est lu en miroir. Aucun côté n'est donc mieux appris que l'autre.
-        val left = readEye(image, regions.leftEye, mirrored = true, floatArrayOf(blinkLeft, blinkRight, -yaw, pitch))
-        val right = readEye(image, regions.rightEye, mirrored = false, floatArrayOf(blinkRight, blinkLeft, yaw, pitch))
+        val leftImage = eyeImage(image, regions.leftEye, mirrored = true)
+        val rightImage = eyeImage(image, regions.rightEye, mirrored = false)
+        val leftExtra = floatArrayOf(blinkLeft, blinkRight, -yaw, pitch)
+        val rightExtra = floatArrayOf(blinkRight, blinkLeft, yaw, pitch)
+        val left = eyeNet.run(leftImage, leftExtra)[0]
+        val right = eyeNet.run(rightImage, rightExtra)[0]
+        val gaze = gazeNet?.run(leftImage, rightImage, leftExtra, rightExtra, gazeOf(measured))
 
         skipMouth = mouthMs > SLOW_MOUTH_MS && !skipMouth
         if (!skipMouth && mouthBusy.compareAndSet(false, true)) readMouthLater(image, regions.lowerFace)
-        return LearnedFaceScores(left, right, mouthScores.getAndSet(null))
+        return LearnedFaceScores(left, right, blinkLeft, blinkRight, mouthScores.getAndSet(null), gaze)
     }
 
-    private fun readEye(image: Bitmap, crop: FaceCrop, mirrored: Boolean, extra: FloatArray): Float {
+    private fun eyeImage(image: Bitmap, crop: FaceCrop, mirrored: Boolean): FloatArray {
         val pixels = pixelsOf(image, crop, EYE_SIZE_PX)
         val gray = FloatArray(pixels.size)
         for (y in 0 until EYE_SIZE_PX) for (x in 0 until EYE_SIZE_PX) {
@@ -87,7 +110,7 @@ internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArr
                 0.299f * (pixel shr 16 and 255) + 0.587f * (pixel shr 8 and 255) + 0.114f * (pixel and 255)
         }
         SmallConvNet.normalize(gray, channels = 1)
-        return eyeNet.run(gray, extra)[0]
+        return gray
     }
 
     private fun readMouthLater(image: Bitmap, crop: FaceCrop) {
@@ -130,6 +153,8 @@ internal class LearnedFaceTracker(eyeWeights: FloatArray, mouthWeights: FloatArr
         fun load(context: Context) = LearnedFaceTracker(
             eyeWeights = readWeights(context, "learned_eyes.bin"),
             mouthWeights = readWeights(context, "learned_mouth.bin"),
+            // Absent, le regard reste celui de MediaPipe.
+            gazeWeights = runCatching { readWeights(context, "learned_gaze.bin") }.getOrNull(),
         )
 
         private fun readWeights(context: Context, asset: String): FloatArray {

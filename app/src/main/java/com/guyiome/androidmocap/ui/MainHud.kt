@@ -24,12 +24,14 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.guyiome.androidmocap.R
 import com.guyiome.androidmocap.network.VTubeStudioConnectionState
@@ -83,6 +85,18 @@ fun MainHud(
     val countdown = uiState.calibrationCountdownSeconds
 
     Box(modifier = Modifier.fillMaxSize()) {
+        if (countdown != null) {
+            Text(
+                stringResource(R.string.calibration_instruction),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .rotate(-iconRotationDegrees)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier

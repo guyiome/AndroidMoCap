@@ -45,11 +45,12 @@ visual feedback.
   below).
 - **Experimental winks, cheeks and tongue detection** -- reads the eyes and the lower half of the
   face straight from the camera image, on the phone, with no calibration. It takes over from
-  MediaPipe for winks and blinks (head turned included), puffed cheeks (`cheekPuff`) and the tongue
-  (`tongueOut`), and helps it with the pucker, the smile, the mouth pulled sideways and the lower
+  MediaPipe for winks and blinks (head turned included), the gaze (which glasses and reflections move),
+  puffed cheeks (`cheekPuff`) and the tongue (`tongueOut`), and helps it with the pucker, the smile, the mouth pulled sideways and the lower
   lip rolled in. Toggleable under "Experimental features" (§3.4), with a five-step slider for eye
-  smoothing. Classified as "Experimental" because it has learned from a single face so far. Known
-  weak spot: a phone placed well below the face, where the tongue is seen less and a wide smile can
+  smoothing. Classified as "Experimental" because it has learned from a single face so far:
+  on a second one, winks, tongue and gaze held, puffed cheeks weren't recognized. Known weak spots:
+  both eyes always look the same way, so crossing them doesn't show; a phone placed well below the face, where the tongue is seen less and a wide smile can
   close an eye.
 - **Experimental tongue-out detection** (`tongueOut`), older, not used while the previous one is on
   -- a dedicated cascade (open-mouth gate → classification of the mouth image by a small model
@@ -61,6 +62,7 @@ visual feedback.
   risk of an isolated false positive.
 - Gaze direction estimation (per eye, pitch/yaw) reconstructed from directional blendshapes
   (`eyeLookUp/Down/In/OutLeft/Right`), since MediaPipe doesn't provide this natively.
+  Recentering takes the gaze looking straight ahead as its center.
 - Head rotation estimation from the facial transformation matrix provided by MediaPipe, with the
   phone in portrait or landscape. If the phone itself turns like a steering wheel after calibration,
   that movement is cancelled out; if it tilts or swivels, the neutral pose has to be recalibrated.
@@ -71,6 +73,8 @@ visual feedback.
 
 Manual calibration of the neutral pose, triggered on demand from the main bar, with a 5-second
 countdown before capture -- gives the user time to return to a neutral expression facing the camera.
+The relaxed face is measured during the last two seconds, then removed from the expressions sent: the
+avatar is relaxed when the user is, the same on both sides, even if one eye is naturally less open.
 
 **Calibration anomaly detection**: the calibration button turns red if the head pose appears to have
 drifted since the last calibration (face at rest but pose not returning close to zero, or a loss of

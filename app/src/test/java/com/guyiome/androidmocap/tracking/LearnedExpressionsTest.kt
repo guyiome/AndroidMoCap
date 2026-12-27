@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Couvre [LearnedExpressions] et [learnedTongueOut] -- purs, testables en JVM. Une image toutes les 33 ms. */
+/** Couvre [LearnedExpressions] -- pur, testable en JVM. Une image toutes les 33 ms. */
 class LearnedExpressionsTest {
 
     private val delta = 0.01f
@@ -27,10 +27,16 @@ class LearnedExpressionsTest {
         blendshapes: List<BlendshapeScore> = shapes(),
         seen: SeenAngles = SeenAngles.FACING,
         smoothing: Int = DEFAULT_EYE_SMOOTHING_LEVEL,
+        // MediaPipe voit un signe dès que l'oeil est fermé, sauf mention contraire.
+        blinkLeft: Float = if (leftEye > 0.5f) 0.6f else 0.05f,
+        blinkRight: Float = if (rightEye > 0.5f) 0.6f else 0.05f,
+        lipGap: Float = 0.2f,
+        gaze: FloatArray? = null,
     ): Map<String, Float> {
         var result = emptyList<BlendshapeScore>()
         repeat(frames) {
-            result = expressions.apply(LearnedFaceScores(leftEye, rightEye, mouth), blendshapes, seen, 33L, smoothing)
+            val scores = LearnedFaceScores(leftEye, rightEye, blinkLeft, blinkRight, mouth, gaze)
+            result = expressions.apply(scores, blendshapes, seen, lipGap, 33L, smoothing)
         }
         return result.associate { it.name to it.score }
     }
@@ -50,16 +56,16 @@ class LearnedExpressionsTest {
     @Test
     fun `une reponse isolee ne declenche rien, deux de suite si`() {
         hold(5)
-        val out = gestures(LearnedGesture.TONGUE_OUT to 1f)
-        assertEquals(0f, hold(1, out).getValue("tongueOut"), 0f)
-        assertEquals(0f, hold(5).getValue("tongueOut"), 0f)
-        val tongue = hold(2, out).getValue("tongueOut")
-        assertTrue("langue a $tongue", tongue > 0.3f)
+        val out = gestures(LearnedGesture.LEFT_CHEEK to 1f)
+        assertEquals(0f, hold(1, out).getValue("cheekPuff"), 0f)
+        assertEquals(0f, hold(5).getValue("cheekPuff"), 0f)
+        val cheek = hold(2, out).getValue("cheekPuff")
+        assertTrue("joue a $cheek", cheek > 0.3f)
     }
 
     @Test
     fun `sans nouvelle reponse pour la bouche, le geste en cours continue`() {
-        hold(4, gestures(LearnedGesture.TONGUE_OUT to 1f))
+        hold(10, gestures(LearnedGesture.TONGUE_OUT to 1f))
         assertEquals(1f, hold(30, mouth = null).getValue("tongueOut"), delta)
     }
 
@@ -97,22 +103,32 @@ class LearnedExpressionsTest {
     fun `lissage -- plus le cran est haut, plus l'oeil est lent, et il se ferme plus vite qu'il ne s'ouvre`() {
         val closing = (1..EYE_SMOOTHING_MS.size).map { level ->
             expressions.reset()
-            hold(1, leftEye = 1f, smoothing = level).getValue("eyeBlinkLeft")
+            hold(1, leftEye = 1f, rightEye = 1f, smoothing = level).getValue("eyeBlinkLeft")
         }
         assertEquals("de plus en plus lent", closing.sortedDescending(), closing)
         assertEquals("tous differents", closing.size, closing.distinct().size)
 
         expressions.reset()
-        hold(30, leftEye = 1f)
+        hold(20, leftEye = 1f, rightEye = 1f)
+        // La valeur du milieu de trois images : l'oeil commence à s'ouvrir à la deuxième.
+        hold(1)
         val opened = 1f - hold(1).getValue("eyeBlinkLeft")
         assertTrue("ouvert de $opened, ferme de ${closing[1]} en une image", closing[1] > opened)
     }
 
     @Test
     fun `lissage -- un cran inconnu prend le plus proche`() {
-        val highest = hold(1, leftEye = 1f, smoothing = EYE_SMOOTHING_MS.size)
+        val highest = hold(1, leftEye = 1f, rightEye = 1f, smoothing = EYE_SMOOTHING_MS.size)
         expressions.reset()
-        assertEquals(highest, hold(1, leftEye = 1f, smoothing = 99))
+        assertEquals(highest, hold(1, leftEye = 1f, rightEye = 1f, smoothing = 99))
+    }
+
+    @Test
+    fun `mise a zero -- un reseau qui repond trop fort les yeux ouverts est ramene a zero`() {
+        val dim = 0.4f
+        hold(REST_FRAMES, leftEye = dim, rightEye = dim, blinkLeft = 0.3f, blinkRight = 0.3f)
+        assertEquals("ouverts", 0f, hold(20, leftEye = dim, rightEye = dim, blinkLeft = 0.3f, blinkRight = 0.3f).getValue("eyeBlinkLeft"), delta)
+        assertEquals("fermes", 1f, hold(20, leftEye = 0.95f, rightEye = 0.95f, blinkLeft = 0.8f, blinkRight = 0.8f).getValue("eyeBlinkLeft"), delta)
     }
 
     @Test
@@ -135,25 +151,41 @@ class LearnedExpressionsTest {
     }
 
     @Test
+    fun `un clin d'oeil ne fait pas loucher`() {
+        hold(20)
+        val away = listOf("eyeLookInLeft", "eyeLookOutRight", "eyeLookDownLeft", "eyeLookDownRight")
+        val shown = hold(30, leftEye = 1f, blendshapes = shapes(*away.map { it to 0.4f }.toTypedArray()))
+        assertEquals(1f, shown.getValue("eyeBlinkLeft"), delta)
+        away.forEach { assertEquals(it, 0f, shown.getValue(it), delta) }
+    }
+
+    @Test
+    fun `le regard appris remplace celui de MediaPipe, et la mise a zero le recentre`() {
+        val measured = shapes("eyeLookInLeft" to 0.5f, "eyeLookOutRight" to 0.5f)
+        val seen = hold(30, blendshapes = measured, gaze = floatArrayOf(0.3f, -0.2f))
+        mapOf(
+            "eyeLookOutLeft" to 0.3f, "eyeLookInRight" to 0.3f, "eyeLookDownLeft" to 0.2f, "eyeLookDownRight" to 0.2f, "eyeLookUpLeft" to 0f,
+        ).forEach { (name, expected) -> assertEquals(name, expected, seen.getValue(name), delta) }
+
+        expressions.measureRest()
+        hold(REST_FRAMES, blendshapes = measured, gaze = floatArrayOf(0.3f, -0.2f))
+        val centered = hold(30, blendshapes = measured, gaze = floatArrayOf(0.4f, -0.2f))
+        assertEquals(0.1f, centered.getValue("eyeLookOutLeft"), delta)
+        assertEquals(0f, centered.getValue("eyeLookDownLeft"), delta)
+    }
+
+    @Test
+    fun `levres fermees, la langue demande un reseau vraiment sur`() {
+        val likely = gestures(LearnedGesture.TONGUE_OUT to 0.85f)
+        assertEquals(0f, hold(30, likely, lipGap = 0.01f).getValue("tongueOut"), 0f)
+        assertEquals(1f, hold(30, likely).getValue("tongueOut"), delta)
+    }
+
+    @Test
     fun `visage perdu -- rien ne ressurgit a son retour`() {
         hold(30, FloatArray(LearnedGesture.entries.size) { 1f }, leftEye = 1f, rightEye = 1f)
         expressions.reset()
         val back = hold(1, mouth = null)
         listOf("eyeBlinkLeft", "eyeBlinkRight", "cheekPuff", "mouthPucker", "tongueOut").forEach { assertEquals(it, 0f, back.getValue(it), 0f) }
-    }
-
-    @Test
-    fun `langue vue de face ou d'en haut -- la bouche ouverte ou fermee ne change rien`() {
-        listOf(0f, 0.5f).forEach { jawOpen ->
-            assertEquals(1f, learnedTongueOut(0.8f, jawOpen, seenPitch = 7f), delta)
-            assertEquals(0.5f, learnedTongueOut(0.55f, jawOpen, seenPitch = 0f), delta)
-        }
-    }
-
-    @Test
-    fun `langue vue d'en dessous, bouche fermee -- il faut une reponse franche`() {
-        assertEquals(0f, learnedTongueOut(0.75f, jawOpen = 0.01f, seenPitch = -13f), delta)
-        assertEquals(1f, learnedTongueOut(0.99f, jawOpen = 0.01f, seenPitch = -13f), delta)
-        assertEquals("bouche ouverte, comme d'habitude", 1f, learnedTongueOut(0.8f, jawOpen = 0.3f, seenPitch = -13f), delta)
     }
 }

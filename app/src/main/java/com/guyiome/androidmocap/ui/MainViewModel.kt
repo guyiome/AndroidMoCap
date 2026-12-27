@@ -48,6 +48,8 @@ import com.guyiome.androidmocap.tracking.FaceLandmarkerHelper
 import com.guyiome.androidmocap.tracking.browRaiseRatioFromLandmarks
 import com.guyiome.androidmocap.tracking.colorGateOpen
 import com.guyiome.androidmocap.tracking.correctEyeBlinkScores
+import com.guyiome.androidmocap.tracking.correctJawOpen
+import com.guyiome.androidmocap.tracking.withGazeAngles
 import com.guyiome.androidmocap.tracking.InferenceLoadState
 import com.guyiome.androidmocap.tracking.isRunningHigh
 import com.guyiome.androidmocap.tracking.isElevated
@@ -56,6 +58,7 @@ import com.guyiome.androidmocap.tracking.DEFAULT_CALIBRATION_RECORDING_DURATION_
 import com.guyiome.androidmocap.tracking.DEFAULT_CLASSIFICATION_MARGIN
 import com.guyiome.androidmocap.tracking.DEFAULT_EYE_SMOOTHING_LEVEL
 import com.guyiome.androidmocap.tracking.LearnedFaceTracker
+import com.guyiome.androidmocap.tracking.RestingFace
 import com.guyiome.androidmocap.tracking.TongueEmbeddingClassification
 import com.guyiome.androidmocap.tracking.TongueOutDisplayState
 import com.guyiome.androidmocap.tracking.TongueOutInjectionState
@@ -316,6 +319,9 @@ data class TrackingFrame(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
+        /** Fin du compte à rebours de la « Mise à zéro » où le visage détendu est mesuré : [REST_FRAMES] images, même à 15 par seconde. */
+        private const val FACE_AT_REST_SECONDS = 2
+
         private const val TAG = "MainViewModel"
 
         // Throttle de la vérification de mise à jour, voir checkForUpdate().
@@ -480,6 +486,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // variance frame-à-frame (voir meanAbsoluteBlendshapeDelta), distinct de tout autre usage des
     // blendshapes dans cette classe.
     private var calibrationAnomalyState = CalibrationAnomalyState.INITIAL
+    private val restingFace = RestingFace()
     private var previousBlendshapesForAnomaly: List<BlendshapeScore> = emptyList()
     // Correction eyeBlinkLeft/Right par EAR (tracking/EyeBlinkCorrection.kt) -- porte le
     // OneEuroFilter à coupure adaptative d'une frame à l'autre.
@@ -1052,13 +1059,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         eyeBlinkCorrectionState = nextEyeBlinkCorrectionState
         val eyesCorrected = calibrated.copy(blendshapes = correctedBlendshapes)
+        val rested = eyesCorrected.copy(blendshapes = restingFace.apply(eyesCorrected.blendshapes))
         val learned = learnedFaceTracker
         val corrected = learned?.track(
             image = cameraController?.peekPooledBitmap(result.timestampMs),
-            face = eyesCorrected,
+            measured = eyesCorrected.blendshapes,
+            face = rested,
             elapsedMs = elapsedMs,
             eyeSmoothingLevel = _uiState.value.eyeSmoothingLevel,
-        ) ?: eyesCorrected
+        ) ?: rested
+        // À part de « corrected » : les deux détections de la langue sont réglées sur le jawOpen de MediaPipe.
+        val lipsCorrected = withGazeAngles(correctJawOpen(corrected))
 
         // Détection d'anomalie de calibrage (voir tracking/CalibrationAnomaly.kt) -- gardée
         // derrière isCalibrated : avant le tout premier calibrage, "proche de
@@ -1083,9 +1094,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Mode miroir : mirrore ensemble tête + blendshapes gauche/droite + regard par
         // œil, appliqué après la correction EAR, jamais avant (EAR travaille sur l'identité
         // anatomique réelle des landmarks, indépendante de ce réglage). Activé par défaut (voir
-        // AppSettingsStore.mirrorModeEnabled) -- désactiver ce réglage envoie "corrected" tel quel,
+        // AppSettingsStore.mirrorModeEnabled) -- désactiver ce réglage envoie "lipsCorrected" tel quel,
         // sortie native/anatomique.
-        val mirrored = if (_uiState.value.mirrorModeEnabled) mirrorFaceTrackingResult(corrected) else corrected
+        val mirrored = if (_uiState.value.mirrorModeEnabled) mirrorFaceTrackingResult(lipsCorrected) else lipsCorrected
 
         // Poids par blendshape : appliqué en tout dernier, après le mode miroir --
         // c'est un réglage sur ce qui est effectivement affiché/envoyé (les noms tels que
@@ -1475,13 +1486,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Bouton "Mise à zéro" : déclenche un compte à rebours (le temps de tendre le bras pour
      * cliquer et reprendre position bien en face de la caméra) avant de capturer la pose de tête
-     * courante comme nouveau point neutre de l'avatar.
+     * courante comme nouveau point neutre de l'avatar. Les expressions du visage détendu sont mesurées pendant les dernières
+     * secondes ([RestingFace]), tant que la consigne est à l'écran.
      */
     fun startCalibrationCountdown(seconds: Int = 5) {
         calibrationCountdownJob?.cancel()
         calibrationCountdownJob = viewModelScope.launch {
             for (remaining in seconds downTo 1) {
                 _uiState.update { it.copy(calibrationCountdownSeconds = remaining) }
+                if (remaining == FACE_AT_REST_SECONDS) {
+                    restingFace.measure()
+                    learnedFaceTracker?.measureRest()
+                }
                 delay(1000)
             }
             _uiState.update { it.copy(calibrationCountdownSeconds = null) }
@@ -1493,7 +1509,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Capture la pose de tête courante comme nouveau point neutre de l'avatar. Utile quand le
      * téléphone est posé sur un support un peu décalé/tourné par rapport au visage -- sans ça,
      * l'avatar part "en sucette" dès qu'on tourne la tête, même légèrement. Aussi appelée
-     * automatiquement sur la toute première pose détectée (voir [handleTrackingResult]).
+     * automatiquement sur la toute première pose détectée (voir [handleTrackingResult]) : le visage au repos, lui, n'est retenu
+     * qu'à la demande, puisqu'à cet instant on peut être en train de parler ou de sourire.
      */
     private fun performCalibration() {
         headRotationReference = lastRawHeadRotationMatrix.copyOf()

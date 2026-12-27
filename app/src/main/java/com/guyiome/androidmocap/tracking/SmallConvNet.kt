@@ -30,9 +30,10 @@ internal class SmallConvNet(
     private val inputs = FloatArray(9 * channels.max())
     private val offsets = IntArray(9 * channels.max())
 
+    private val convolutionWeights = (0 until layers).sumOf { (9 * channels[it] + 1) * channels[it + 1] }
+
     init {
-        var expected = 0
-        for (i in 0 until layers) expected += (9 * channels[i] + 1) * channels[i + 1]
+        var expected = convolutionWeights
         var size = channels.last() * 4 + extraInputs
         for (d in dense) {
             expected += (size + 1) * d
@@ -45,7 +46,26 @@ internal class SmallConvNet(
      * [image] : ligne par ligne, canaux entrelacés, déjà normalisée ([normalize]). Rend des valeurs entre 0 et 1.
      */
     fun run(image: FloatArray, extra: FloatArray = FloatArray(0)): FloatArray {
-        require(image.size == side * side * channels[0] && extra.size == extraInputs)
+        require(extra.size == extraInputs)
+        var values = quarters(features(image), side shr (layers - 1), channels.last(), extra)
+        var p = convolutionWeights
+        for ((i, size) in dense.withIndex()) {
+            val bias = p + values.size * size
+            val y = weights.copyOfRange(bias, bias + size)
+            for (v in values.indices) add(y, 0, p + v * size, values[v], size)
+            p = bias + size
+            for (s in y.indices) y[s] = if (i < dense.lastIndex) maxOf(0f, y[s]) else 1f / (1f + exp(-y[s]))
+            values = y
+        }
+        return values
+    }
+
+    /**
+     * Ce que voit la dernière convolution de cette [image] : ligne par ligne, canaux entrelacés. Le tableau est réutilisé à l'appel
+     * suivant.
+     */
+    fun features(image: FloatArray): FloatArray {
+        require(image.size == side * side * channels[0])
         var x = image
         var n = side
         var p = 0
@@ -59,16 +79,7 @@ internal class SmallConvNet(
                 n /= 2
             }
         }
-        var values = quarters(x, n, channels.last(), extra)
-        for ((i, size) in dense.withIndex()) {
-            val bias = p + values.size * size
-            val y = weights.copyOfRange(bias, bias + size)
-            for (v in values.indices) add(y, 0, p + v * size, values[v], size)
-            p = bias + size
-            for (s in y.indices) y[s] = if (i < dense.lastIndex) maxOf(0f, y[s]) else 1f / (1f + exp(-y[s]))
-            values = y
-        }
-        return values
+        return x
     }
 
     /** 3x3, bords à zéro, puis partie positive. Les entrées nulles, la moitié environ, sont sautées ; les autres vont par quatre. */
