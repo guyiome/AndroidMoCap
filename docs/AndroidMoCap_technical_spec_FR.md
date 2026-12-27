@@ -384,7 +384,8 @@ langue. Pendant un clin d'œil, `tracking/WinkGaze.kt` garde le regard où il é
 seul œil ouvert : un œil fermé fausse le regard des deux. Les paupières mi-closes et le
 plissement viennent toujours de MediaPipe, avec la même valeur des deux côtés. Les réseaux ont
 appris sur des poses filmées par quatre caméras synchronisées, celui des yeux aussi sur des copies
-assombries et floutées, sur un **seul visage** : d'où le
+assombries et floutées, celui du bas du visage aussi dans une pièce sombre éclairée par un seul écran
+(de face, un écran clair efface les ombres qui trahissent une joue gonflée), sur un **seul visage** : d'où le
 classement en "expérimental". Sur un deuxième (27 décembre 2026), clins d'œil, langue et regard ont
 tenu, pas les joues gonflées. Quand cette détection
 est active, celle qui suit n'est pas utilisée.

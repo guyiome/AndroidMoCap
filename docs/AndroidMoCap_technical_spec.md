@@ -360,7 +360,8 @@ closed, and for a tenth of a second of it before the tongue comes out. While an 
 `tracking/WinkGaze.kt` keeps the gaze where it was, then lets it follow the open eye only: a shut eye
 throws off the gaze of both. Half-closed eyes and squinting still come from MediaPipe, with the same
 value on both sides. The networks learned from poses filmed by four synchronized cameras, the
-eyes' one also from darkened and blurred copies of them, on a **single face**: hence the "experimental" label. On a second one
+eyes' one also from darkened and blurred copies of them, the lower face's one also in a dark room lit by
+a screen alone (from the front, a bright one wipes out the shadows that give a puffed cheek away), on a **single face**: hence the "experimental" label. On a second one
 (27 Dec 2026), winks, tongue and gaze held, puffed cheeks didn't. While this
 detection is on, the one below isn't used.
 
