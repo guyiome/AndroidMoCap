@@ -156,8 +156,8 @@
 
     <!-- Écran Fonctionnalités expérimentales -->
     <string name="experimental_features_title">Fonctionnalités expérimentales</string>
-    <string name="experimental_learned_expressions_title">Clins d\'œil, joues et langue</string>
-    <string name="experimental_learned_expressions_description">Désactivé par défaut, expérimental. Détecte mieux les clins d\'œil, les joues gonflées et la langue tirée, sans calibration.</string>
+    <string name="experimental_learned_expressions_title">Clins d\'œil, regard, joues et langue</string>
+    <string name="experimental_learned_expressions_description">Désactivé par défaut, expérimental. Détecte mieux les clins d\'œil, le regard, les joues gonflées et la langue tirée, sans calibration.</string>
     <string name="experimental_eye_smoothing">Lissage des yeux : %1$d sur %2$d</string>
     <string name="experimental_eye_smoothing_description">Plus haut : plus doux, mais moins réactif.</string>
     <string name="experimental_tongue_detection_title">Détection langue tirée</string>

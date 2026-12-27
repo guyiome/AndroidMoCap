@@ -86,8 +86,9 @@ MediaPipe's own `jawOpen`.
 **Resting face**: a relaxed face is never zero for MediaPipe, nor the same on both sides: it always
 sees the left eye more shut and more squinted, even in a mirrored picture. During the last two seconds
 of the recentering countdown, `tracking/RestingFace.kt` measures every blendshape (the middle value
-over 30 frames, so a blink doesn't count), then removes it from what is sent, gaze excepted. Kept in
-memory only, like the neutral pose. The automatic calibration on the first pose doesn't measure it:
+over 30 frames, so a blink doesn't count), then removes it from what is sent. The gaze
+looking straight ahead becomes its center (`tracking/Gaze.kt`): glasses, a lamp's reflection or a
+camera set to one side shift it all the time. Kept in memory only, like the neutral pose. The automatic calibration on the first pose doesn't measure it:
 the user may be talking.
 
 The calibration button (`MainHud`) turns red if a drift in the calibrated pose is detected (face at
@@ -327,29 +328,40 @@ visible face surface); `cheekPuff` is also unreliable in practice but for a diff
 surface deformation is well present in the mesh, a model-coverage gap rather than a structural
 impossibility). The two experimental detections below, off by default, make up for it.
 
-**Winks, cheeks and tongue detection** -- two small convolutional networks of the app's own (44,209
-and 62,651 weights) read the camera image directly. They are computed in plain Kotlin
+**Winks, cheeks and tongue detection** -- three small convolutional networks of the app's own (44,209,
+62,651 and 73,821 weights) read the camera image directly. They are computed in plain Kotlin
 (`tracking/SmallConvNet.kt`), with no library or GPU delegate, and their weights
-(`learned_eyes.bin`, `learned_mouth.bin`) are versioned with the code. `tracking/FaceRegions.kt`
+(`learned_eyes.bin`, `learned_mouth.bin`, `learned_gaze.bin`) are versioned with the code. `tracking/FaceRegions.kt`
 picks out one square per eye and one for the lower half of the face, aligned with the face
 (`FaceFrame.kt`): they don't depend on how the phone is held. The eye network reads both eyes, the
 left one mirrored, along with MediaPipe's blinks and the angle at which the camera sees the face.
-The other one takes more than twice the computation of both eyes: it runs on its own thread and its
+The lower face's one takes more than twice the computation of both eyes: it runs on its own thread and its
 answer is used on a later frame, so that tracking isn't held up. Measured on 24 Dec 2026: 7 ms more
-per frame on a ROG Phone II, 3 ms on a RedMagic 11 Pro, and 20 to 32% of one CPU core.
+per frame on a ROG Phone II, 3 ms on a RedMagic 11 Pro, and 20 to 32% of one CPU core, before the gaze network was added.
+
+`tracking/LearnedGazeNet.kt` reads the same two eye squares together, along with MediaPipe's own gaze,
+and answers one gaze for both eyes, trusting more the eye it is surest of. Glasses and reflections move
+MediaPipe's gaze by 5 to 13°, and it follows only a quarter of a look up or down. This network learned
+from the real position of a dot followed on a screen, filmed by four cameras. Without its weights, the
+gaze stays MediaPipe's.
 
 `tracking/LearnedExpressions.kt` turns these answers into blendshapes, after the blink correction
-(§2) and before mirror mode. `tracking/EyeClosure.kt` decides when an eye shuts. Both lids move
-together until one eye shut beside one wide open has lasted long enough to be a wink. Face-on, an eye
+(§2) and before mirror mode. `tracking/EyeClosure.kt` decides when an eye shuts. A blink of both
+eyes shows at once and lasts at least 120 ms, so that an app that smooths the lids again has time to
+shut them. Otherwise both lids move together until one eye shut beside one wide open has lasted long enough to be a wink. Face-on, an eye
 only shuts if MediaPipe sees a sign of it too; from 20 to 28° of head rotation the network decides
 alone, since MediaPipe misses winks there; beyond, the eye nearest the camera has to show a sign. The
 further the head turns, rises or drops, the surer the network has to be: a missed blink is better than
 an eye shut by mistake. Past 30° the far eye, half hidden by the nose, gradually follows the near one.
 What the network and MediaPipe answer with the eyes open, which depends on the light and the camera,
 is measured over the first second, then at each recentering. For the lower half of the face, the median of the last three answers
-filters out isolated frames. Half-closed eyes and squinting still come from MediaPipe, with the same
+filters out isolated frames. `tracking/LearnedTongue.kt` asks for a very sure network when the lips are
+closed, and for a tenth of a second of it before the tongue comes out. While an eye winks,
+`tracking/WinkGaze.kt` keeps the gaze where it was, then lets it follow the open eye only: a shut eye
+throws off the gaze of both. Half-closed eyes and squinting still come from MediaPipe, with the same
 value on both sides. The networks learned from poses filmed by four synchronized cameras, the
-eyes' one also from darkened and blurred copies of them, on a **single face**: hence the "experimental" label, until they have been checked on others. While this
+eyes' one also from darkened and blurred copies of them, on a **single face**: hence the "experimental" label. On a second one
+(27 Dec 2026), winks, tongue and gaze held, puffed cheeks didn't. While this
 detection is on, the one below isn't used.
 
 **Tongue-out detection** -- application-level mitigation for `tongueOut`, built outside the mesh: a

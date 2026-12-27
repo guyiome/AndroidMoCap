@@ -48,11 +48,13 @@ l'avatar affiché côté PC qui sert de retour visuel.
   désactivées par défaut, y remédient (voir ci-dessous).
 - **Détection expérimentale des clins d'œil, des joues et de la langue** -- lit les yeux et le bas
   du visage directement dans l'image de la caméra, sur le téléphone, sans calibration. Elle remplace
-  MediaPipe pour les clins d'œil et les clignements (tête tournée comprise), les joues gonflées
-  (`cheekPuff`) et la langue (`tongueOut`), et l'aide pour la moue, le sourire, la bouche de côté et
+  MediaPipe pour les clins d'œil et les clignements (tête tournée comprise), le regard (que lunettes
+  et reflets décalent), les joues gonflées (`cheekPuff`) et la langue (`tongueOut`), et l'aide pour la moue, le sourire, la bouche de côté et
   la lèvre inférieure rentrée. Activable dans "Fonctionnalités expérimentales" (§3.4), avec un
   curseur de lissage des yeux à cinq crans. Rangée en "Expérimental" car elle n'a appris qu'un seul
-  visage pour l'instant. Point faible connu : un téléphone posé nettement sous le visage, où la
+  visage pour l'instant : sur un deuxième, clins d'œil, langue et regard ont tenu, les joues gonflées
+  n'ont pas été reconnues. Points faibles connus : les deux yeux regardent toujours du même côté, donc
+  loucher exprès ne se voit pas ; un téléphone posé nettement sous le visage, où la
   langue est moins vue et où un grand sourire peut fermer un œil.
 - **Détection expérimentale de la langue tirée** (`tongueOut`), plus ancienne, inutilisée quand la
   précédente est active -- cascade dédiée (porte d'ouverture de bouche → classement de l'image de la
@@ -66,6 +68,7 @@ l'avatar affiché côté PC qui sert de retour visuel.
 - Estimation de la direction du regard (par œil, pitch/yaw) reconstruite à partir des blendshapes
   directionnels (`eyeLookUp/Down/In/OutLeft/Right`), MediaPipe ne fournissant pas cette donnée
   nativement.
+  La mise à zéro prend pour centre le regard droit devant.
 - Estimation de la rotation de la tête à partir de la matrice de transformation faciale fournie par
   MediaPipe, téléphone en portrait ou en paysage. Si le téléphone tourne lui-même comme un volant
   après le calibrage, ce mouvement est annulé ; s'il bascule ou pivote, il faut recalibrer la pose

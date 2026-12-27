@@ -90,7 +90,8 @@ car les deux détections de la langue sont réglées sur le `jawOpen` de MediaPi
 côtés : il voit toujours l'œil gauche plus fermé et plus plissé, même dans une image en miroir.
 Pendant les deux dernières secondes du compte à rebours de la mise à zéro, `tracking/RestingFace.kt`
 mesure chaque blendshape (la valeur du milieu sur 30 images, donc un clignement ne compte pas), puis
-le retire de ce qui est envoyé, regard excepté. Gardé en mémoire seulement, comme la pose neutre. Le
+le retire de ce qui est envoyé. Le regard droit devant devient le centre (`tracking/Gaze.kt`) : des
+lunettes, un reflet de lampe ou une caméra de côté le décalent en permanence. Gardé en mémoire seulement, comme la pose neutre. Le
 calibrage automatique sur la première pose ne le mesure pas : l'utilisateur est peut-être en train de
 parler.
 
@@ -346,21 +347,28 @@ fiable en pratique mais pour une raison différente (déformation de surface bie
 mesh, manque de couverture du modèle plutôt qu'impossibilité structurelle). Les deux détections
 expérimentales ci-dessous, désactivées par défaut, y remédient.
 
-**Détection des clins d'œil, des joues et de la langue** -- deux petits réseaux de convolution
-propres à l'app (44 209 et 62 651 poids) lisent directement l'image de la caméra. Ils sont calculés
+**Détection des clins d'œil, des joues et de la langue** -- trois petits réseaux de convolution
+propres à l'app (44 209, 62 651 et 73 821 poids) lisent directement l'image de la caméra. Ils sont calculés
 en Kotlin pur (`tracking/SmallConvNet.kt`), sans bibliothèque ni délégué GPU, et leurs poids
-(`learned_eyes.bin`, `learned_mouth.bin`) sont versionnés avec le code. `tracking/FaceRegions.kt`
+(`learned_eyes.bin`, `learned_mouth.bin`, `learned_gaze.bin`) sont versionnés avec le code. `tracking/FaceRegions.kt`
 repère un carré par œil et un pour le bas du visage, alignés sur le visage (`FaceFrame.kt`) : ils ne
 dépendent pas de la tenue du téléphone. Le réseau des yeux lit les deux yeux, le gauche en miroir,
-avec les clignements vus par MediaPipe et l'angle sous lequel la caméra voit le visage. L'autre
-demande plus de deux fois le calcul des deux yeux : il tourne sur son propre thread et sa réponse
+avec les clignements vus par MediaPipe et l'angle sous lequel la caméra voit le visage. Celui du
+bas du visage demande plus de deux fois le calcul des deux yeux : il tourne sur son propre thread et sa réponse
 sert à une image suivante, pour ne pas retarder le tracking. Mesuré le 24 décembre 2026 : 7 ms de
 plus par image sur un ROG Phone II, 3 ms sur un RedMagic 11 Pro, et 20 à 32 % d'un cœur de
-processeur.
+processeur, avant l'ajout du réseau du regard.
+
+`tracking/LearnedGazeNet.kt` lit ensemble les deux mêmes carrés des yeux, avec le regard de MediaPipe, et
+rend un seul regard pour les deux yeux, en se fiant davantage à l'œil dont il est le plus sûr. Lunettes
+et reflets décalent le regard de MediaPipe de 5 à 13°, et il ne suit qu'un quart d'un regard vers le
+haut ou le bas. Ce réseau a appris sur la vraie position d'un point suivi des yeux sur un écran, filmé
+par quatre caméras. Sans ses poids, le regard reste celui de MediaPipe.
 
 `tracking/LearnedExpressions.kt` traduit ces réponses en blendshapes, après la correction du
-clignement (§2) et avant le mode miroir. `tracking/EyeClosure.kt` décide quand un œil se ferme. Les
-deux paupières bougent ensemble tant qu'un œil fermé à côté d'un œil grand ouvert n'a pas duré assez
+clignement (§2) et avant le mode miroir. `tracking/EyeClosure.kt` décide quand un œil se ferme. Un
+clignement des deux yeux se voit tout de suite et dure au moins 120 ms, pour qu'une app qui lisse encore
+les paupières ait le temps de les fermer. Sinon, les deux paupières bougent ensemble tant qu'un œil fermé à côté d'un œil grand ouvert n'a pas duré assez
 pour être un clin d'œil. De face, un œil ne se ferme que si MediaPipe en voit aussi un signe ; de 20 à
 28° de rotation de tête le réseau décide seul, car MediaPipe y rate des clins d'œil ; au-delà, il faut
 un signe sur l'œil le plus proche de la caméra. Plus la tête tourne, se lève ou se baisse, plus le
@@ -368,11 +376,15 @@ réseau doit être sûr : mieux vaut un clignement perdu qu'un œil fermé à to
 plus loin, à moitié caché par le nez, suit progressivement l'autre. Ce que rendent le réseau et
 MediaPipe yeux ouverts, qui dépend de la lumière et de la caméra, est mesuré pendant la première
 seconde, puis à chaque mise à zéro. Pour le bas du visage, la valeur du
-milieu des trois dernières réponses écarte les images isolées. Les paupières mi-closes et le
+milieu des trois dernières réponses écarte les images isolées. `tracking/LearnedTongue.kt` demande un
+réseau très sûr quand les lèvres sont fermées, et un dixième de seconde de certitude avant de sortir la
+langue. Pendant un clin d'œil, `tracking/WinkGaze.kt` garde le regard où il était, puis lui fait suivre le
+seul œil ouvert : un œil fermé fausse le regard des deux. Les paupières mi-closes et le
 plissement viennent toujours de MediaPipe, avec la même valeur des deux côtés. Les réseaux ont
 appris sur des poses filmées par quatre caméras synchronisées, celui des yeux aussi sur des copies
 assombries et floutées, sur un **seul visage** : d'où le
-classement en "expérimental", tant qu'ils n'ont pas été vérifiés sur d'autres. Quand cette détection
+classement en "expérimental". Sur un deuxième (27 décembre 2026), clins d'œil, langue et regard ont
+tenu, pas les joues gonflées. Quand cette détection
 est active, celle qui suit n'est pas utilisée.
 
 **Détection de la langue tirée** -- mitigation applicative pour `tongueOut`, construite en dehors du
