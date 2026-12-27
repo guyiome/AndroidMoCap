@@ -49,6 +49,20 @@ class EyeClosureTest {
     }
 
     @Test
+    fun `piece sombre -- le reseau hesite, MediaPipe voit les deux yeux descendre d'un coup`() {
+        show(8, 0.02f, 0.02f, signLeft = 0.05f, signRight = 0.05f)
+        assertLids(1f, 1f, show(1, 0.12f, 0.1f, signLeft = 0.5f, signRight = 0.45f))
+    }
+
+    @Test
+    fun `regard vers le bas -- MediaPipe descend, mais lentement ou sans que le reseau hesite`() {
+        show(8, 0.02f, 0.02f, signLeft = 0.05f, signRight = 0.05f)
+        assertLids(0f, 0f, show(3, 0.01f, 0.01f, signLeft = 0.5f, signRight = 0.5f))
+        eyes.reset()
+        for (i in 0..10) assertLids(0f, 0f, show(1, 0.12f, 0.12f, signLeft = i * 0.05f, signRight = i * 0.05f))
+    }
+
+    @Test
     fun `une image isolee ne ferme rien, si un seul oeil la voit ou si MediaPipe n'y croit pas`() {
         show(5, 0.02f, 0.02f, signLeft = 0f, signRight = 0f)
         assertLids(0f, 0f, show(1, 1f, 0.05f, signLeft = 0.5f, signRight = 0f))

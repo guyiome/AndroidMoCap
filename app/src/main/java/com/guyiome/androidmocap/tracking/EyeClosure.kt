@@ -25,6 +25,17 @@ private const val STRICTER_AT_EXTREMES = 0.5f
 private const val BLINK_ABOVE = 0.45f
 private const val BLINK_ALIKE = 0.35f
 
+/**
+ * Un clignement que MediaPipe voit nettement : ses deux yeux descendent d'un coup, ce que ne fait pas un regard vers le bas. Le
+ * réseau peut alors se contenter d'hésiter, comme dans une pièce sombre.
+ */
+private const val SUDDEN_ABOVE = 0.35f
+private const val SUDDEN_RISE = 0.25f
+private const val SUDDEN_WITHIN_MS = 150L
+private const val SUDDEN_ALIKE = 0.4f
+private const val NETWORK_HESITATES_ABOVE = 0.05f
+private const val SUDDEN_MAX_YAW = 30f
+
 /** Plus court, l'avatar rouvre avant d'avoir fini de fermer : l'appli qui reçoit lisse aussi les paupières. */
 private const val BLINK_LASTS_MS = 120L
 
@@ -58,6 +69,10 @@ internal class EyeClosure {
     private var blinkRemainingMs = 0L
     private val recentScores = ArrayDeque<Pair<Float, Float>>()
     private val recentBlinks = ArrayDeque<Pair<Float, Float>>()
+    private var clockMs = 0L
+
+    /** Instant, puis fermeture vue par MediaPipe sur l'oeil le plus ouvert. */
+    private val recentSigns = ArrayDeque<Pair<Long, Float>>()
 
     fun reset() {
         winkSum = 0f
@@ -66,6 +81,7 @@ internal class EyeClosure {
         blinkRemainingMs = 0L
         recentScores.clear()
         recentBlinks.clear()
+        recentSigns.clear()
     }
 
     /**
@@ -94,23 +110,34 @@ internal class EyeClosure {
             max(0f, (score - extreme) / (1f - extreme)) * max(networkAlone, ramp(sign, 0.03f, 0.1f)) * nearEyeAgrees
 
         recentScores.keepLast(trusted(left, signLeft) to trusted(right, signRight))
-        if (blinks(elapsedMs)) return 1f to 1f
+        val sudden = suddenBlink(min(left, right), blinkLeft, blinkRight, yaw, elapsedMs)
+        if (blinks(sudden, elapsedMs)) return 1f to 1f
         val steady = recentScores.size == RECENT_FRAMES && elapsedMs < MAX_MEDIAN_INTERVAL_MS
         val scores = if (steady) recentScores.map { it.first }.middle() to recentScores.map { it.second }.middle() else recentScores.last()
         return lids(scores.first, scores.second, yaw, elapsedMs / 1000f)
     }
 
     /** Vrai du début d'un clignement jusqu'à [BLINK_LASTS_MS] ; ensuite, les yeux suivent de nouveau les scores. */
-    private fun blinks(elapsedMs: Long): Boolean {
+    private fun blinks(sudden: Boolean, elapsedMs: Long): Boolean {
         blinkRemainingMs = max(0L, blinkRemainingMs - elapsedMs)
         val (left, right) = recentScores.last()
-        if (winkingEye == 0 && !shut && min(left, right) > BLINK_ABOVE && abs(left - right) < BLINK_ALIKE) {
+        val together = min(left, right) > BLINK_ABOVE && abs(left - right) < BLINK_ALIKE
+        if (winkingEye == 0 && !shut && (together || sudden)) {
             blinkRemainingMs = BLINK_LASTS_MS
             winkSum = 0f
         }
         if (blinkRemainingMs == 0L) return false
         shut = true
         return true
+    }
+
+    private fun suddenBlink(bothScores: Float, blinkLeft: Float, blinkRight: Float, yaw: Float, elapsedMs: Long): Boolean {
+        clockMs += elapsedMs
+        val sign = min(blinkLeft, blinkRight)
+        while (recentSigns.isNotEmpty() && recentSigns.first().first <= clockMs - SUDDEN_WITHIN_MS) recentSigns.removeAt(0)
+        recentSigns.addLast(clockMs to sign)
+        return sign > SUDDEN_ABOVE && sign - recentSigns.minOf { it.second } > SUDDEN_RISE &&
+            abs(blinkLeft - blinkRight) < SUDDEN_ALIKE && bothScores > NETWORK_HESITATES_ABOVE && abs(yaw) < SUDDEN_MAX_YAW
     }
 
     private fun lids(leftScore: Float, rightScore: Float, yaw: Float, seconds: Float): Pair<Float, Float> {

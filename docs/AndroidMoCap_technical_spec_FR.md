@@ -368,7 +368,8 @@ par quatre caméras. Sans ses poids, le regard reste celui de MediaPipe.
 `tracking/LearnedExpressions.kt` traduit ces réponses en blendshapes, après la correction du
 clignement (§2) et avant le mode miroir. `tracking/EyeClosure.kt` décide quand un œil se ferme. Un
 clignement des deux yeux se voit tout de suite et dure au moins 120 ms, pour qu'une app qui lisse encore
-les paupières ait le temps de les fermer. Sinon, les deux paupières bougent ensemble tant qu'un œil fermé à côté d'un œil grand ouvert n'a pas duré assez
+les paupières ait le temps de les fermer ; dans une pièce sombre, le réseau peut se contenter d'hésiter si
+MediaPipe voit les deux paupières tomber d'un coup. Sinon, les deux paupières bougent ensemble tant qu'un œil fermé à côté d'un œil grand ouvert n'a pas duré assez
 pour être un clin d'œil. De face, un œil ne se ferme que si MediaPipe en voit aussi un signe ; de 20 à
 28° de rotation de tête le réseau décide seul, car MediaPipe y rate des clins d'œil ; au-delà, il faut
 un signe sur l'œil le plus proche de la caméra. Plus la tête tourne, se lève ou se baisse, plus le
