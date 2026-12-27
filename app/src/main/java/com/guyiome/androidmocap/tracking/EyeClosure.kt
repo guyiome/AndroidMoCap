@@ -21,6 +21,13 @@ private const val OTHER_EYE_SHUTS_ABOVE = 0.5f
 /** Ce qui s'ajoute au score demandé, tête très tournée, levée ou baissée. */
 private const val STRICTER_AT_EXTREMES = 0.5f
 
+/** Un clignement : les deux yeux se ferment à la fois, et presque autant l'un que l'autre. */
+private const val BLINK_ABOVE = 0.45f
+private const val BLINK_ALIKE = 0.35f
+
+/** Plus court, l'avatar rouvre avant d'avoir fini de fermer : l'appli qui reçoit lisse aussi les paupières. */
+private const val BLINK_LASTS_MS = 120L
+
 /** Images récentes où chercher le signe de MediaPipe, et dont on garde la valeur du milieu. */
 private const val RECENT_FRAMES = 3
 
@@ -32,6 +39,9 @@ private const val MAX_MEDIAN_INTERVAL_MS = 45L
  *
  * - **Les deux paupières bougent ensemble**, tant qu'un oeil fermé à côté d'un oeil grand ouvert n'a pas duré assez pour être un
  *   clin d'oeil. Jugés un par un, l'un des deux se fermait seul à tort 19 fois par minute ; 3 ainsi.
+ * - **Un clignement passe tout de suite.** Il ne dure que deux ou trois images : attendre la valeur du milieu en perdait un sur dix et
+ *   étouffait les autres. Les deux yeux fermés à la fois n'ont pas à attendre, et restent fermés un court instant. À l'arrivée,
+ *   l'avatar ferme alors vraiment les yeux 3 fois sur 4, au lieu de 4 sur 10 (244 clignements en direct, 27 décembre 2026).
  * - **MediaPipe doit être d'accord.** De face il voit bien les paupières : chaque oeil demande un signe de sa part. De 20 à 28°, il
  *   rate trop de clins d'oeil, le réseau décide seul. Au-delà, il faut un signe sur l'oeil le plus proche de la caméra.
  * - **Plus la tête tourne, se lève ou se baisse, plus le réseau doit être sûr** : mieux vaut un clignement perdu qu'un oeil fermé à
@@ -45,6 +55,7 @@ internal class EyeClosure {
     private var winkSum = 0f
     private var winkingEye = 0
     private var shut = false
+    private var blinkRemainingMs = 0L
     private val recentScores = ArrayDeque<Pair<Float, Float>>()
     private val recentBlinks = ArrayDeque<Pair<Float, Float>>()
 
@@ -52,6 +63,7 @@ internal class EyeClosure {
         winkSum = 0f
         winkingEye = 0
         shut = false
+        blinkRemainingMs = 0L
         recentScores.clear()
         recentBlinks.clear()
     }
@@ -82,9 +94,23 @@ internal class EyeClosure {
             max(0f, (score - extreme) / (1f - extreme)) * max(networkAlone, ramp(sign, 0.03f, 0.1f)) * nearEyeAgrees
 
         recentScores.keepLast(trusted(left, signLeft) to trusted(right, signRight))
+        if (blinks(elapsedMs)) return 1f to 1f
         val steady = recentScores.size == RECENT_FRAMES && elapsedMs < MAX_MEDIAN_INTERVAL_MS
         val scores = if (steady) recentScores.map { it.first }.middle() to recentScores.map { it.second }.middle() else recentScores.last()
         return lids(scores.first, scores.second, yaw, elapsedMs / 1000f)
+    }
+
+    /** Vrai du début d'un clignement jusqu'à [BLINK_LASTS_MS] ; ensuite, les yeux suivent de nouveau les scores. */
+    private fun blinks(elapsedMs: Long): Boolean {
+        blinkRemainingMs = max(0L, blinkRemainingMs - elapsedMs)
+        val (left, right) = recentScores.last()
+        if (winkingEye == 0 && !shut && min(left, right) > BLINK_ABOVE && abs(left - right) < BLINK_ALIKE) {
+            blinkRemainingMs = BLINK_LASTS_MS
+            winkSum = 0f
+        }
+        if (blinkRemainingMs == 0L) return false
+        shut = true
+        return true
     }
 
     private fun lids(leftScore: Float, rightScore: Float, yaw: Float, seconds: Float): Pair<Float, Float> {

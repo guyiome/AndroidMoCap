@@ -41,10 +41,25 @@ class EyeClosureTest {
     }
 
     @Test
-    fun `une image isolee ne ferme rien`() {
+    fun `clignement rapide -- une seule image suffit, et les yeux restent fermes un dixieme de seconde`() {
         show(5, 0.02f, 0.02f)
-        assertLids(0f, 0f, show(1, 1f, 1f))
-        assertLids(0f, 0f, show(5, 0.02f, 0.02f))
+        assertLids(1f, 1f, show(1, 0.8f, 0.6f))
+        repeat(3) { assertLids(1f, 1f, show(1, 0.02f, 0.02f)) }
+        assertLids(0f, 0f, show(3, 0.02f, 0.02f))
+    }
+
+    @Test
+    fun `une image isolee ne ferme rien, si un seul oeil la voit ou si MediaPipe n'y croit pas`() {
+        show(5, 0.02f, 0.02f, signLeft = 0f, signRight = 0f)
+        assertLids(0f, 0f, show(1, 1f, 0.05f, signLeft = 0.5f, signRight = 0f))
+        assertLids(0f, 0f, show(5, 0.02f, 0.02f, signLeft = 0f, signRight = 0f))
+        assertLids(0f, 0f, show(1, 1f, 1f, signLeft = 0f, signRight = 0f))
+    }
+
+    @Test
+    fun `clin d'oeil tenu -- l'autre oeil qui se plisse n'en fait pas un clignement`() {
+        show(8, 0.97f, 0.01f)
+        assertLids(1f, 0f, show(3, 0.97f, 0.2f))
     }
 
     @Test
